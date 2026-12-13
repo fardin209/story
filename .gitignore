@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Data (keep sample data, ignore user's private raw & processed datasets)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# Trained checkpoints, GGUF weights, and generated outputs
+outputs/*
+!outputs/.gitkeep
+models/*
+!models/.gitkeep
+saved_stories/*
+!saved_stories/.gitkeep
+
+# Notebooks & OS
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+*.log
+node_modules/
