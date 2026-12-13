@@ -1,0 +1,225 @@
+"""Unit and end-to-end verification tests for StoryForge AI (Bangla Edition).
+
+Uses only Python stdlib (unittest) so tests run cleanly before installing ML packages.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+import py_compile
+import subprocess
+import sys
+import tempfile
+import unittest
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = PROJECT_ROOT / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from story_ai.dataset_utils import (
+    bangla_script_ratio,
+    load_raw_records,
+    looks_like_bijoy_ansi,
+    prepare_training_files,
+    stratified_split,
+    validate_and_clean_records,
+)
+from story_ai.formatting import (
+    StoryRequest,
+    apply_chat_template_safe,
+    build_continuation_messages,
+    build_user_prompt,
+    clean_generated_text,
+    count_words,
+    format_chat_record,
+    merge_system_into_user,
+    normalize_bangla_unicode,
+    normalize_category,
+    normalize_tags,
+)
+from story_ai.generator import save_story_markdown
+
+
+SAMPLE_BANGLA_BODY = (
+    "আষাঢ়ের সন্ধ্যা নামতেই শহরের রাস্তাগুলো বৃষ্টির জলে ভিজে উঠল। "
+    "পুরোনো ক্যাফের কাচের জানালার পাশে বসে নিহা চায়ের কাপ হাতে বাইরে তাকিয়ে ছিল। "
+    "বহু বছর পর হঠাৎ দরজা খুলে ভেতরে ঢুকল রাফি, হাতে ভেজা ছাতা আর চোখে চেনা হাসি। "
+    "দুজনের মাঝের দীর্ঘ নীরবতা ধীরে ধীরে গলে গেল পুরোনো গল্প আর বৃষ্টির মৃদু শব্দে। "
+    "সেই সন্ধ্যায় তারা বুঝল, সময়ের ব্যবধান সব অনুভূতিকে মুছে ফেলতে পারে না। "
+    "ক্যাফের মৃদু আলোয় তাদের নতুন অধ্যায় শুরু হলো নিঃশব্দ আশ্বাসে। "
+    "রাতের আকাশে তখন মেঘ সরে গিয়ে হালকা বাতাস বইতে শুরু করেছে, আর শহরের আলো ঝলমল করছে।"
+)
+
+
+class TestBanglaFormatting(unittest.TestCase):
+    def test_nfc_normalization_and_word_count(self) -> None:
+        # Both precomposed ড় (U+09DC) and decomposed ড+় (U+09A1 U+09BC) must canonicalize identically
+        precomposed = "ব\u09dc গল্প।"
+        decomposed = "ব\u09a1\u09bc গল্প।"
+        self.assertEqual(normalize_bangla_unicode(precomposed), normalize_bangla_unicode(decomposed))
+
+        # Split vowel sign ে + া (U+09C7 U+09BE) must compose into ো (U+09CB) under NFC
+        split_vowel = "ক\u09c7\u09beথায়"
+        self.assertIn("\u09cb", normalize_bangla_unicode(split_vowel))
+        self.assertEqual(count_words(normalize_bangla_unicode(decomposed)), 2)
+
+    def test_normalize_category_preserves_bangla_and_titles_ascii(self) -> None:
+        self.assertEqual(normalize_category("  রোমান্টিক   গল্প  "), "রোমান্টিক গল্প")
+        self.assertEqual(normalize_category("noir_thriller"), "Noir Thriller")
+
+    def test_normalize_tags_handles_commas_and_dedup(self) -> None:
+        tags = normalize_tags("বৃষ্টি, ঢাকা, বৃষ্টি; পুরোনো প্রেম")
+        self.assertEqual(tags, ["বৃষ্টি", "ঢাকা", "পুরোনো প্রেম"])
+
+    def test_prompt_and_chat_record_structure(self) -> None:
+        rec = {
+            "category": "রোমান্টিক গল্প",
+            "title": "বৃষ্টির সন্ধ্যা",
+            "tone": "রোমান্টিক ও আবেগঘন",
+            "tags": ["বৃষ্টি", "ঢাকা"],
+            "premise": "পুরোনো ক্যাফেতে দেখা।",
+            "story": SAMPLE_BANGLA_BODY,
+        }
+        formatted = format_chat_record(rec)
+        self.assertEqual(len(formatted["messages"]), 3)
+        self.assertEqual(formatted["messages"][0]["role"], "system")
+        self.assertIn("ক্যাটাগরি: রোমান্টিক গল্প", formatted["messages"][1]["content"])
+        self.assertTrue(formatted["messages"][2]["content"].startswith("# বৃষ্টির সন্ধ্যা"))
+        self.assertIn("<|end_of_story|>", formatted["text"])
+
+    def test_gemma_system_role_fallback(self) -> None:
+        class DummyGemmaTokenizer:
+            def apply_chat_template(self, messages, tokenize=False, add_generation_prompt=False):
+                if any(m["role"] == "system" for m in messages):
+                    raise ValueError("System role not supported")
+                return " | ".join(f"{m['role']}:{m['content']}" for m in messages)
+
+        messages = [
+            {"role": "system", "content": "সিস্টেম"},
+            {"role": "user", "content": "ব্যবহারকারী"},
+        ]
+        merged = merge_system_into_user(messages)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["role"], "user")
+        rendered = apply_chat_template_safe(DummyGemmaTokenizer(), messages)
+        self.assertIn("সিস্টেম", rendered)
+        self.assertIn("ব্যবহারকারী", rendered)
+
+    def test_continuation_and_cleanup(self) -> None:
+        req = StoryRequest(category="থ্রিলার ও রহস্য", tone="রহস্যময়")
+        msgs = build_continuation_messages(req, SAMPLE_BANGLA_BODY, direction="একটি নতুন সূত্র পাওয়া যায়।")
+        self.assertEqual(len(msgs), 4)
+        self.assertIn("একটি নতুন সূত্র", msgs[-1]["content"])
+        self.assertEqual(clean_generated_text("গল্প\n\n\n\nশেষ<|end_of_story|>"), "গল্প\n\nশেষ")
+
+
+class TestBanglaDatasetPipeline(unittest.TestCase):
+    def test_bijoy_ansi_and_english_filtering(self) -> None:
+        bijoy_text = "Avgvi †mvbvi evsjv, Avwg †Zvgvq fv‡jvevwm| wPiw`b †Zvgvi AvKvk †Zvgvi evZvm Avgvi cÖv‡Y evRvq euvwk|"
+        self.assertTrue(looks_like_bijoy_ansi(bijoy_text))
+        self.assertGreater(bangla_script_ratio(SAMPLE_BANGLA_BODY), 0.95)
+
+        raw = [
+            {"category": "রোমান্টিক গল্প", "story": SAMPLE_BANGLA_BODY},
+            {"category": "রোমান্টিক গল্প", "story": SAMPLE_BANGLA_BODY},  # duplicate
+            {"category": "রোমান্টিক গল্প", "story": bijoy_text * 5},  # Bijoy ANSI
+            {"category": "রোমান্টিক গল্প", "story": "This is purely an English story " * 20},  # English
+            {"category": "রোমান্টিক গল্প", "story": "খুব ছোট গল্প।"},  # too short
+            {"category": "", "story": SAMPLE_BANGLA_BODY + " অতিরিক্ত বাক্য।"},  # missing category
+        ]
+        cleaned, report = validate_and_clean_records(raw, min_words=50)
+        self.assertEqual(len(cleaned), 1)
+        self.assertEqual(report["dropped_reasons"]["duplicate"], 1)
+        self.assertEqual(report["dropped_reasons"]["bijoy_ansi_not_unicode"], 1)
+        self.assertEqual(report["dropped_reasons"]["low_bangla_script_ratio"], 1)
+        self.assertEqual(report["dropped_reasons"]["too_short"], 1)
+        self.assertEqual(report["dropped_reasons"]["missing_category"], 1)
+
+    def test_txt_folder_and_csv_ingestion(self) -> None:
+        txt_records = load_raw_records(PROJECT_ROOT / "data" / "sample" / "txt_folders_example")
+        self.assertEqual(len(txt_records), 1)
+        self.assertEqual(txt_records[0]["category"], "রোমান্টিক গল্প")
+        self.assertEqual(txt_records[0]["title"], "বৃষ্টির সন্ধ্যা")
+
+        csv_records = load_raw_records(PROJECT_ROOT / "data" / "sample" / "template.csv")
+        self.assertEqual(len(csv_records), 2)
+
+    def test_stratified_split_zero_leakage(self) -> None:
+        records = [
+            {"category": "রোমান্টিক গল্প", "story": f"{SAMPLE_BANGLA_BODY} {i}"} for i in range(6)
+        ] + [
+            {"category": "থ্রিলার ও রহস্য", "story": f"{SAMPLE_BANGLA_BODY} খ {i}"} for i in range(4)
+        ]
+        train, val = stratified_split(records, val_ratio=0.25, seed=42)
+        self.assertEqual(len(train) + len(val), 10)
+        train_stories = {r["story"] for r in train}
+        val_stories = {r["story"] for r in val}
+        self.assertTrue(train_stories.isdisjoint(val_stories))
+        val_cats = {r["category"] for r in val}
+        self.assertEqual(val_cats, {"রোমান্টিক গল্প", "থ্রিলার ও রহস্য"})
+
+    def test_end_to_end_prepare_script_on_sample_data(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "processed"
+            cmd = [
+                sys.executable,
+                str(PROJECT_ROOT / "scripts" / "prepare_dataset.py"),
+                "--input",
+                str(PROJECT_ROOT / "data" / "sample" / "stories_sample.jsonl"),
+                "--output",
+                str(out_dir),
+            ]
+            res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", check=False)
+            self.assertEqual(res.returncode, 0, msg=f"stderr:\n{res.stderr}\nstdout:\n{res.stdout}")
+            self.assertTrue((out_dir / "train.jsonl").exists())
+            self.assertTrue((out_dir / "val.jsonl").exists())
+            self.assertTrue((out_dir / "dataset_stats.json").exists())
+
+            stats = json.loads((out_dir / "dataset_stats.json").read_text(encoding="utf-8"))
+            self.assertEqual(stats["total_cleaned"], 12)
+            self.assertGreater(stats["train_count"], 0)
+            self.assertGreater(stats["val_count"], 0)
+            self.assertGreater(stats["avg_bangla_script_ratio"], 0.90)
+
+    def test_save_story_markdown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            req = StoryRequest(category="রোমান্টিক গল্প", title="টেস্ট গল্প", tags=["বৃষ্টি"])
+            saved = save_story_markdown(req, SAMPLE_BANGLA_BODY, save_dir=Path(tmp))
+            self.assertTrue(saved.exists())
+            content = saved.read_text(encoding="utf-8")
+            self.assertIn("রোমান্টিক গল্প", content)
+            self.assertIn("আষাঢ়ের সন্ধ্যা", content)
+
+
+class TestProjectIntegrity(unittest.TestCase):
+    def test_all_python_files_compile(self) -> None:
+        py_files = [
+            PROJECT_ROOT / "app.py",
+            PROJECT_ROOT / "scripts" / "prepare_dataset.py",
+            PROJECT_ROOT / "scripts" / "train_local.py",
+            *sorted((PROJECT_ROOT / "src" / "story_ai").glob("*.py")),
+        ]
+        for path in py_files:
+            py_compile.compile(str(path), doraise=True)
+
+    def test_colab_notebook_valid_json_and_python_cells(self) -> None:
+        nb_path = PROJECT_ROOT / "notebooks" / "train_colab_qlora.ipynb"
+        nb = json.loads(nb_path.read_text(encoding="utf-8"))
+        self.assertEqual(nb.get("nbformat"), 4)
+        self.assertGreaterEqual(len(nb.get("cells", [])), 10)
+        for cell in nb["cells"]:
+            if cell["cell_type"] == "code":
+                src = "".join(cell["source"])
+                # Strip Colab shell/magic lines (! or %) before AST syntax check
+                clean_lines = [
+                    "" if line.lstrip().startswith(("!", "%")) else line
+                    for line in src.splitlines()
+                ]
+                ast.parse("\n".join(clean_lines))
+
+
+if __name__ == "__main__":
+    unittest.main()
