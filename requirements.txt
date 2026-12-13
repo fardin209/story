@@ -1,0 +1,13 @@
+# Core ML & Fine-Tuning (install PyTorch CUDA wheel separately — see README.md)
+transformers>=4.46.0
+peft>=0.13.0
+accelerate>=1.0.0
+safetensors>=0.4.5
+sentencepiece>=0.2.0
+protobuf>=4.25.0
+
+# Local Web UI
+gradio>=5.0.0
+
+# Optional: run Colab-exported GGUF models locally on GTX 1650 (or use Ollama)
+# llama-cpp-python>=0.3.0
