@@ -150,7 +150,7 @@ def main() -> int:
             f"[ERROR] Missing required ML library: {exc}\n"
             "Set up the virtual environment first:\n"
             "  python -m venv .venv\n"
-            "  .venv\\Scripts\\pip install torch --index-url https://download.pytorch.org/whl/cu124\n"
+            "  .venv\\Scripts\\pip install torch --index-url https://download.pytorch.org/whl/cu128\n"
             "  .venv\\Scripts\\pip install -r requirements.txt"
         )
         return 1
