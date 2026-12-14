@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import inspect
 from pathlib import Path
+import socket
 import sys
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -554,6 +555,22 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _pick_available_port(host: str, preferred: int) -> int:
+    """Return `preferred` if bindable, else try common fallback ports or an OS-assigned port."""
+    candidates = [preferred, 7861, 7862, 8501, 8000, 8080, 0]
+    for port in candidates:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind((host, port))
+                chosen = sock.getsockname()[1]
+                if chosen != preferred:
+                    print(f"[INFO] Port {preferred} is unavailable; using open port {chosen} instead.")
+                return chosen
+            except OSError:
+                continue
+    return preferred
+
+
 def main() -> int:
     args = parse_args()
     try:
@@ -570,10 +587,11 @@ def main() -> int:
     engine = BanglaStoryEngine()
     demo, theme = build_ui(engine)
 
+    chosen_port = _pick_available_port(args.host, args.port)
     launch_sig = inspect.signature(demo.launch).parameters
     launch_kwargs = {
         "server_name": args.host,
-        "server_port": args.port,
+        "server_port": chosen_port,
         "share": args.share,
     }
     blocks_sig = inspect.signature(gr.Blocks.__init__).parameters
