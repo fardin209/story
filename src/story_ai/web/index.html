@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -144,6 +144,36 @@
               </div>
             </section>
 
+            <!-- Character & Setting Builder -->
+            <details class="advanced-panel" id="characterPanel">
+              <summary class="advanced-summary">
+                <span>চরিত্র ও পটভূমি (ঐচ্ছিক)</span>
+                <svg class="icon-sm chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M5.5 7.5L10 12L14.5 7.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </summary>
+              <div class="advanced-body">
+                <div class="field-group" style="padding-top: 8px;">
+                  <label class="field-label" for="charactersInput">প্রধান চরিত্রসমূহ</label>
+                  <input
+                    type="text"
+                    id="charactersInput"
+                    class="input-control"
+                    placeholder="যেমন: নিহা (স্থপতি) ও রাফি (আলোকচিত্রী)"
+                  />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="settingInput">স্থান ও পরিবেশ</label>
+                  <input
+                    type="text"
+                    id="settingInput"
+                    class="input-control"
+                    placeholder="যেমন: বর্ষার ধানমন্ডি, পুরান ঢাকা, কক্সবাজার"
+                  />
+                </div>
+              </div>
+            </details>
+
             <!-- Collapsible Advanced Creative Controls -->
             <details class="advanced-panel">
               <summary class="advanced-summary">
@@ -236,19 +266,41 @@
                 <button class="icon-btn icon-btn-sm" id="fontDecBtn" type="button" title="অক্ষর ছোট করুন">ক−</button>
                 <button class="icon-btn icon-btn-sm" id="fontIncBtn" type="button" title="অক্ষর বড় করুন">ক+</button>
               </div>
+              <button class="toolbar-btn" id="listenBtn" type="button" disabled title="বাংলা অডিও ভয়েসে শুনুন">
+                শুনুন
+              </button>
               <button class="toolbar-btn" id="editModeBtn" type="button" disabled title="গল্প সরাসরি সম্পাদনা করুন">
                 সম্পাদনা
               </button>
               <button class="toolbar-btn" id="copyStoryBtn" type="button" disabled title="ক্লিপবোর্ডে কপি করুন">
                 কপি
               </button>
+              <button class="toolbar-btn" id="exportPdfBtn" type="button" disabled title="বাংলা বইয়ের মতো PDF প্রিন্ট/সেভ করুন">
+                বই PDF
+              </button>
               <button class="toolbar-btn" id="downloadStoryBtn" type="button" disabled title=".md ফাইল ডাউনলোড করুন">
-                ডাউনলোড
+                .md
               </button>
               <button class="toolbar-btn toolbar-btn-accent" id="saveStoryBtn" type="button" disabled>
                 সংরক্ষণ
               </button>
             </div>
+          </div>
+
+          <!-- Inline Bangla Audio Narration Bar -->
+          <div class="audio-bar is-hidden" id="audioBar">
+            <div class="audio-controls-row">
+              <select id="ttsVoiceSelect" class="input-control audio-select" aria-label="বাংলা কণ্ঠ"></select>
+              <select id="ttsRateSelect" class="input-control audio-select-sm" aria-label="পড়ার গতি">
+                <option value="-10%">ধীর গতি</option>
+                <option value="+0%" selected>স্বাভাবিক গতি</option>
+                <option value="+10%">দ্রুত গতি</option>
+              </select>
+              <button class="btn-primary btn-sm" id="synthesizeAudioBtn" type="button">অডিও তৈরি ও শুনুন</button>
+              <a class="toolbar-btn is-hidden" id="downloadAudioLink" download="bangla-story.mp3">MP3</a>
+              <button class="icon-btn icon-btn-sm" id="closeAudioBarBtn" type="button" aria-label="অডিও প্লেয়ার বন্ধ করুন">×</button>
+            </div>
+            <audio id="storyAudioPlayer" class="audio-player is-hidden" controls></audio>
           </div>
 
           <!-- Scrollable Book Folio -->
@@ -312,9 +364,10 @@
                 type="text"
                 id="continuationInput"
                 class="input-control cont-input"
-                placeholder="পরবর্তী দৃশ্যের দিকনির্দেশনা (ঐচ্ছিক) — যেমন: হঠাৎ পুরোনো চিঠির রহস্য ফাঁস হয়..."
+                placeholder="পরবর্তী দৃশ্য বা অধ্যায়ের দিকনির্দেশনা (ঐচ্ছিক)..."
               />
-              <button class="btn-secondary" id="continueBtn" type="button">গল্প চালিয়ে যান</button>
+              <button class="btn-secondary" id="continueBtn" type="button">চালিয়ে যান</button>
+              <button class="btn-secondary btn-chapter" id="nextChapterBtn" type="button">+ অধ্যায় ২</button>
               <button class="btn-ghost-sm" id="clearStoryBtn" type="button" title="পাতা পরিষ্কার করুন">নতুন পাতা</button>
             </div>
             <div class="manuscript-stats">
@@ -354,7 +407,8 @@
               <div class="library-meta-tags" id="libraryReaderMeta"></div>
               <div class="library-actions">
                 <button class="toolbar-btn toolbar-btn-accent" id="openInStudioBtn" type="button">স্টুডিওতে খুলুন</button>
-                <button class="toolbar-btn" id="libraryDownloadBtn" type="button">ডাউনলোড</button>
+                <button class="toolbar-btn" id="libraryPdfBtn" type="button">বই PDF</button>
+                <button class="toolbar-btn" id="libraryDownloadBtn" type="button">.md</button>
                 <button class="toolbar-btn toolbar-btn-danger" id="libraryDeleteBtn" type="button">মুছে ফেলুন</button>
               </div>
             </div>
@@ -408,6 +462,57 @@
             </div>
           </section>
         </div>
+
+        <!-- Built-in Dataset Story Editor -->
+        <section class="panel-block dataset-editor-panel">
+          <div class="field-header" style="margin-bottom: 14px;">
+            <div>
+              <h2 class="panel-title" style="margin-bottom: 4px;">নতুন বাংলা গল্প ডেটাসেটে যোগ করুন</h2>
+              <p class="panel-note" style="margin-bottom: 0;">
+                ফোল্ডারে ফাইল না বানিয়ে এখান থেকেই ইউনিকোড বাংলা গল্প পেস্ট করুন — সরাসরি <code>data/raw/</code>-এ সেভ হবে এবং বিজয় ফন্ট/ত্রুটি স্বয়ংক্রিয়ভাবে যাচাই হবে।
+              </p>
+            </div>
+            <span class="field-hint" id="dsEditorWordCount">০ শব্দ</span>
+          </div>
+
+          <div class="ds-form-grid">
+            <div class="field-group">
+              <label class="field-label" for="dsCatInput">ক্যাটাগরি</label>
+              <input type="text" id="dsCatInput" class="input-control" list="dsCategoryDatalist" placeholder="যেমন: রোমান্টিক গল্প" />
+              <datalist id="dsCategoryDatalist"></datalist>
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="dsTitleInput">শিরোনাম (ঐচ্ছিক)</label>
+              <input type="text" id="dsTitleInput" class="input-control" placeholder="গল্পের নাম" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="dsToneInput">মেজাজ (ঐচ্ছিক)</label>
+              <input type="text" id="dsToneInput" class="input-control" placeholder="যেমন: রোমান্টিক ও আবেগঘন" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="dsTagsInput">ট্যাগ (ঐচ্ছিক)</label>
+              <input type="text" id="dsTagsInput" class="input-control" placeholder="বৃষ্টি, ঢাকা, রাত" />
+            </div>
+          </div>
+
+          <div class="field-group" style="margin-top: 12px;">
+            <label class="field-label" for="dsPremiseInput">মূল ভাবনা (ঐচ্ছিক — ফাঁকা রাখলেও সমস্যা নেই)</label>
+            <input type="text" id="dsPremiseInput" class="input-control" placeholder="১–২ লাইনে গল্পের সারসংক্ষেপ..." />
+          </div>
+
+          <div class="field-group" style="margin-top: 12px;">
+            <label class="field-label" for="dsStoryInput">সম্পূর্ণ বাংলা গল্প (কমপক্ষে ৪০ শব্দ, ইউনিকোড বাংলা)</label>
+            <textarea id="dsStoryInput" class="textarea-control" rows="7" placeholder="এখানে আপনার বাংলা গল্পটি পেস্ট বা টাইপ করুন..."></textarea>
+          </div>
+
+          <div class="ds-editor-footer">
+            <label class="checkbox-label">
+              <input type="checkbox" id="dsAutoPrepareChk" checked />
+              <span>সেভ করার সাথে সাথে ট্রেইন/ভ্যালিডেশন ডেটাসেট আপডেট করুন</span>
+            </label>
+            <button class="btn-primary" id="addDatasetStoryBtn" type="button">ডেটাসেটে গল্প যোগ করুন</button>
+          </div>
+        </section>
       </div>
     </main>
   </div>
@@ -446,9 +551,9 @@
             placeholder="Qwen/Qwen2.5-0.5B-Instruct"
           />
           <div class="preset-pills">
-            <button class="preset-chip" data-model="Qwen/Qwen2.5-0.5B-Instruct" type="button">Qwen2.5 0.5B (লোকাল)</button>
+            <button class="preset-chip" data-model="Qwen/Qwen2.5-1.5B-Instruct" type="button">Qwen2.5 1.5B (সেরা লোকাল GTX 1650)</button>
+            <button class="preset-chip" data-model="Qwen/Qwen2.5-0.5B-Instruct" type="button">Qwen2.5 0.5B (সবচেয়ে ফাস্ট)</button>
             <button class="preset-chip" data-model="Qwen/Qwen3-0.6B" type="button">Qwen3 0.6B</button>
-            <button class="preset-chip" data-model="Qwen/Qwen2.5-3B-Instruct" type="button">Qwen2.5 3B</button>
           </div>
         </div>
 
@@ -532,6 +637,6 @@
   <!-- Toast Stack -->
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>

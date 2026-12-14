@@ -27,6 +27,12 @@
       .replace(/"/g, "&quot;");
   }
 
+  function formatInlineMarkdown(text) {
+    return escapeHtml(text)
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/\n/g, "<br>");
+  }
+
   function renderStoryHtml(rawText) {
     const clean = (rawText || "").trim();
     if (!clean) return "";
@@ -35,14 +41,16 @@
       .map((block) => {
         const trimmed = block.trim();
         if (!trimmed) return "";
-        if (trimmed.startsWith("# ")) {
-          return `<h1>${escapeHtml(trimmed.slice(2).trim())}</h1>`;
+        if (trimmed.startsWith("### ")) {
+          return `<h2>${formatInlineMarkdown(trimmed.slice(4).trim())}</h2>`;
         }
         if (trimmed.startsWith("## ")) {
-          return `<h2>${escapeHtml(trimmed.slice(3).trim())}</h2>`;
+          return `<h2>${formatInlineMarkdown(trimmed.slice(3).trim())}</h2>`;
         }
-        const safeLines = escapeHtml(trimmed).replace(/\n/g, "<br>");
-        return `<p>${safeLines}</p>`;
+        if (trimmed.startsWith("# ")) {
+          return `<h1>${formatInlineMarkdown(trimmed.slice(2).trim())}</h1>`;
+        }
+        return `<p>${formatInlineMarkdown(trimmed)}</p>`;
       })
       .join("");
   }
@@ -73,6 +81,9 @@
     lengths: [],
     starters: {},
     starterCursor: {},
+    ttsVoices: [],
+    audioObjectUrl: null,
+    chapterCount: 1,
     selectedCategory: "",
     selectedTone: "",
     selectedLength: "",
@@ -113,6 +124,8 @@
     premiseInput: document.getElementById("premiseInput"),
     tagsInput: document.getElementById("tagsInput"),
     titleInput: document.getElementById("titleInput"),
+    charactersInput: document.getElementById("charactersInput"),
+    settingInput: document.getElementById("settingInput"),
     tempSlider: document.getElementById("tempSlider"),
     tempVal: document.getElementById("tempVal"),
     maxTokensSlider: document.getElementById("maxTokensSlider"),
@@ -132,10 +145,19 @@
     streamingBadge: document.getElementById("streamingBadge"),
     fontDecBtn: document.getElementById("fontDecBtn"),
     fontIncBtn: document.getElementById("fontIncBtn"),
+    listenBtn: document.getElementById("listenBtn"),
     editModeBtn: document.getElementById("editModeBtn"),
     copyStoryBtn: document.getElementById("copyStoryBtn"),
+    exportPdfBtn: document.getElementById("exportPdfBtn"),
     downloadStoryBtn: document.getElementById("downloadStoryBtn"),
     saveStoryBtn: document.getElementById("saveStoryBtn"),
+    audioBar: document.getElementById("audioBar"),
+    ttsVoiceSelect: document.getElementById("ttsVoiceSelect"),
+    ttsRateSelect: document.getElementById("ttsRateSelect"),
+    synthesizeAudioBtn: document.getElementById("synthesizeAudioBtn"),
+    downloadAudioLink: document.getElementById("downloadAudioLink"),
+    closeAudioBarBtn: document.getElementById("closeAudioBarBtn"),
+    storyAudioPlayer: document.getElementById("storyAudioPlayer"),
     manuscriptScroll: document.getElementById("manuscriptScroll"),
     emptyState: document.getElementById("emptyState"),
     emptyModelCallout: document.getElementById("emptyModelCallout"),
@@ -149,6 +171,7 @@
     continuationBar: document.getElementById("continuationBar"),
     continuationInput: document.getElementById("continuationInput"),
     continueBtn: document.getElementById("continueBtn"),
+    nextChapterBtn: document.getElementById("nextChapterBtn"),
     clearStoryBtn: document.getElementById("clearStoryBtn"),
     wordCountStat: document.getElementById("wordCountStat"),
     readTimeStat: document.getElementById("readTimeStat"),
@@ -162,6 +185,7 @@
     libraryReaderMeta: document.getElementById("libraryReaderMeta"),
     libraryProseBody: document.getElementById("libraryProseBody"),
     openInStudioBtn: document.getElementById("openInStudioBtn"),
+    libraryPdfBtn: document.getElementById("libraryPdfBtn"),
     libraryDownloadBtn: document.getElementById("libraryDownloadBtn"),
     libraryDeleteBtn: document.getElementById("libraryDeleteBtn"),
 
@@ -170,6 +194,16 @@
     prepareDatasetBtn: document.getElementById("prepareDatasetBtn"),
     datasetMetrics: document.getElementById("datasetMetrics"),
     categoryBars: document.getElementById("categoryBars"),
+    dsCatInput: document.getElementById("dsCatInput"),
+    dsCategoryDatalist: document.getElementById("dsCategoryDatalist"),
+    dsTitleInput: document.getElementById("dsTitleInput"),
+    dsToneInput: document.getElementById("dsToneInput"),
+    dsTagsInput: document.getElementById("dsTagsInput"),
+    dsPremiseInput: document.getElementById("dsPremiseInput"),
+    dsStoryInput: document.getElementById("dsStoryInput"),
+    dsEditorWordCount: document.getElementById("dsEditorWordCount"),
+    dsAutoPrepareChk: document.getElementById("dsAutoPrepareChk"),
+    addDatasetStoryBtn: document.getElementById("addDatasetStoryBtn"),
 
     // Drawer
     modelDrawerBackdrop: document.getElementById("modelDrawerBackdrop"),
@@ -234,6 +268,7 @@
 
   function updateModelStatusUI() {
     const m = state.model;
+    const hw = m.hardware || {};
     el.modelStatusDot.classList.toggle("is-ready", Boolean(m.loaded));
     if (m.loaded) {
       const shortName = m.model_label.split("/").pop();
@@ -242,8 +277,10 @@
       el.unloadModelBtn.classList.remove("is-hidden");
       el.emptyModelCallout.classList.add("is-hidden");
     } else {
-      el.modelStatusText.textContent = "মডেল লোড করুন";
-      el.drawerActiveStatus.textContent = "কোনো মডেল লোড করা হয়নি";
+      el.modelStatusText.textContent = hw.cuda ? `মডেল লোড করুন (${hw.device.replace("NVIDIA GeForce ", "")})` : "মডেল লোড করুন";
+      el.drawerActiveStatus.textContent = hw.cuda
+        ? `GPU প্রস্তুত: ${hw.device} (${hw.vram_gb} GB VRAM) — এখনো মডেল লোড হয়নি`
+        : "কোনো মডেল লোড করা হয়নি (CPU মোড)";
       el.unloadModelBtn.classList.add("is-hidden");
       el.emptyModelCallout.classList.remove("is-hidden");
     }
@@ -360,12 +397,15 @@
     blocks.forEach((rawBlock, idx) => {
       let tag = "p";
       let content = rawBlock;
-      if (rawBlock.startsWith("# ")) {
-        tag = "h1";
-        content = rawBlock.slice(2);
+      if (rawBlock.startsWith("### ")) {
+        tag = "h2";
+        content = rawBlock.slice(4);
       } else if (rawBlock.startsWith("## ")) {
         tag = "h2";
         content = rawBlock.slice(3);
+      } else if (rawBlock.startsWith("# ")) {
+        tag = "h1";
+        content = rawBlock.slice(2);
       }
 
       let node = container.children[idx];
@@ -380,7 +420,7 @@
       // Only touch DOM when text changed so completed paragraphs stay rock-steady
       if (node.dataset.raw !== content) {
         node.dataset.raw = content;
-        node.innerHTML = escapeHtml(content).replace(/\n/g, "<br>");
+        node.innerHTML = formatInlineMarkdown(content);
       }
     });
 
@@ -407,6 +447,11 @@
     });
   }
 
+  function detectNextChapterNumber(storyText) {
+    const matches = (storyText || "").match(/^##\s*অধ্যায়/gm);
+    return (matches ? matches.length : 0) + 2;
+  }
+
   function updateStoryDisplay(text) {
     state.currentStory = text || "";
     const hasStory = state.currentStory.trim().length > 0;
@@ -417,10 +462,16 @@
     el.thinkingIndicator.classList.toggle("is-hidden", !state.waitingFirstToken);
     el.continuationBar.classList.toggle("is-hidden", !hasStory || state.streaming);
 
+    el.listenBtn.disabled = !hasStory || state.streaming;
     el.editModeBtn.disabled = !hasStory || state.streaming;
     el.copyStoryBtn.disabled = !hasStory;
+    el.exportPdfBtn.disabled = !hasStory || state.streaming;
     el.downloadStoryBtn.disabled = !hasStory;
     el.saveStoryBtn.disabled = !hasStory || state.streaming;
+
+    const nextChap = detectNextChapterNumber(state.currentStory);
+    state.chapterCount = nextChap - 1;
+    el.nextChapterBtn.textContent = `+ অধ্যায় ${toBn(nextChap)}`;
 
     if (state.editMode) {
       el.storyEditor.value = state.currentStory;
@@ -470,15 +521,15 @@
     let lastFrame = 0;
 
     function tick(now) {
-      // Smooth ~30fps-60fps adaptive Bangla grapheme drip (ChatGPT feel)
-      if (now - lastFrame >= 18) {
+      // Snappy ChatGPT-speed Bangla grapheme streaming
+      if (now - lastFrame >= 10) {
         lastFrame = now;
         const backlog = state.streamQueue.length;
         if (backlog > 0) {
           const step =
-            backlog > 120 ? Math.ceil(backlog / 8)
-            : backlog > 45 ? 4
-            : backlog > 18 ? 2
+            backlog > 40 ? Math.ceil(backlog / 5)
+            : backlog > 14 ? 3
+            : backlog > 4 ? 2
             : 1;
           const batch = state.streamQueue.splice(0, step).join("");
           state.waitingFirstToken = false;
@@ -516,7 +567,7 @@
     }
   }
 
-  async function runGeneration({ continueExisting = false } = {}) {
+  async function runGeneration({ continueExisting = false, nextChapter = false } = {}) {
     if (state.streaming) return;
     if (!state.model.loaded) {
       openDrawer();
@@ -530,6 +581,7 @@
 
     const existing = continueExisting ? state.currentStory.trim() : "";
     const direction = continueExisting ? el.continuationInput.value.trim() : "";
+    const chapterNum = continueExisting && nextChapter ? detectNextChapterNumber(existing) : 0;
 
     state.streamQueue = [];
     state.streamDonePayload = null;
@@ -550,6 +602,8 @@
       tags: el.tagsInput.value.trim(),
       premise: el.premiseInput.value.trim(),
       title: el.titleInput.value.trim(),
+      characters: el.charactersInput.value.trim(),
+      setting: el.settingInput.value.trim(),
       max_new_tokens: Number(el.maxTokensSlider.value),
       temperature: Number(el.tempSlider.value),
       top_p: Number(el.topPSlider.value),
@@ -557,12 +611,18 @@
       seed: Number(el.seedInput.value),
       existing_story: existing,
       continuation_direction: direction,
+      chapter_number: chapterNum,
     };
 
     const controller = new AbortController();
     state.abortController = controller;
     setStreamingState(true);
     startTypewriterLoop(continueExisting);
+
+    // On stacked/narrow viewports, smoothly bring the live writing canvas into view
+    if (window.innerWidth <= 760) {
+      el.readerCanvas.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
 
     try {
       const response = await fetch("/api/generate/stream", {
@@ -622,7 +682,7 @@
       }
 
       if (state.streamDonePayload === null) {
-        state.streamDonePayload = { text: state.currentStory, stopped: false };
+        state.streamDonePayload = { text: null, stopped: false };
       }
     } catch (err) {
       if (err.name !== "AbortError") {
@@ -849,6 +909,117 @@
     }
   }
 
+  function openBanglaBookPdf({ title, category, tone, characters, setting, body }) {
+    const cleanTitle = title || category || "বাংলা গল্প";
+    const metaParts = [category, tone, characters, setting].filter(Boolean);
+    const rendered = renderStoryHtml(body);
+    const printWin = window.open("", "_blank", "width=840,height=920");
+    if (!printWin) {
+      showToast("ব্রাউজারের পপআপ অনুমতি দিন PDF প্রিন্ট করার জন্য", true);
+      return;
+    }
+    printWin.document.write(`<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(cleanTitle)} — কথামহল</title>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+Bengali:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    @page { size: A4; margin: 24mm 22mm; }
+    body {
+      font-family: "Noto Serif Bengali", "Kalpurush", Georgia, serif;
+      color: #18202c;
+      background: #ffffff;
+      max-width: 64ch;
+      margin: 0 auto;
+      padding: 24px 16px;
+      font-size: 16pt;
+      line-height: 1.95;
+    }
+    .book-header {
+      text-align: center;
+      margin-bottom: 28px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid #d5cebe;
+    }
+    .book-meta {
+      font-size: 10.5pt;
+      color: #5b6778;
+      margin-top: 6px;
+    }
+    h1 { font-size: 22pt; text-align: center; margin: 0 0 10px; line-height: 1.35; }
+    h2 { font-size: 15pt; text-align: center; margin: 28px 0 14px; color: #9c2f36; }
+    p { margin: 0 0 14pt; text-align: justify; }
+    .book-footer {
+      margin-top: 36px;
+      padding-top: 12px;
+      border-top: 1px solid #e5dfd2;
+      text-align: center;
+      font-size: 9.5pt;
+      color: #778294;
+    }
+  </style>
+</head>
+<body>
+  <div class="book-header">
+    <div>কথামহল · বাংলা গল্প সংকলন</div>
+    ${metaParts.length ? `<div class="book-meta">${escapeHtml(metaParts.join(" · "))}</div>` : ""}
+  </div>
+  ${rendered}
+  <div class="book-footer">শব্দ সংখ্যা: ${toBn(countBanglaWords(body))} · কথামহল বাংলা স্টুডিও</div>
+  <script>
+    window.onload = () => setTimeout(() => window.print(), 450);
+  </script>
+</body>
+</html>`);
+    printWin.document.close();
+  }
+
+  async function synthesizeCurrentStoryAudio() {
+    if (!state.currentStory.trim()) return;
+    el.synthesizeAudioBtn.disabled = true;
+    el.synthesizeAudioBtn.textContent = "অডিও তৈরি হচ্ছে...";
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: state.currentStory,
+          voice: el.ttsVoiceSelect.value || "nabanita",
+          rate: el.ttsRateSelect.value || "+0%",
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "বাংলা অডিও তৈরি ব্যর্থ হয়েছে");
+      }
+      const blob = await res.blob();
+      if (state.audioObjectUrl) URL.revokeObjectURL(state.audioObjectUrl);
+      state.audioObjectUrl = URL.createObjectURL(blob);
+      el.storyAudioPlayer.src = state.audioObjectUrl;
+      el.storyAudioPlayer.classList.remove("is-hidden");
+      el.downloadAudioLink.href = state.audioObjectUrl;
+      el.downloadAudioLink.download = `${(el.titleInput.value.trim() || state.selectedCategory || "story").replace(/\s+/g, "_")}.mp3`;
+      el.downloadAudioLink.classList.remove("is-hidden");
+      el.storyAudioPlayer.play().catch(() => {});
+      showToast("বাংলা অডিও তৈরি হয়েছে — শুনুন!");
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      el.synthesizeAudioBtn.disabled = false;
+      el.synthesizeAudioBtn.textContent = "অডিও তৈরি ও শুনুন";
+    }
+  }
+
+  function populateDatasetCategoryList() {
+    el.dsCategoryDatalist.innerHTML = state.categories
+      .map((c) => `<option value="${escapeHtml(c)}"></option>`)
+      .join("");
+    if (!el.dsCatInput.value && state.categories[0]) {
+      el.dsCatInput.value = state.categories[0];
+    }
+  }
+
   function downloadMarkdown(filename, content) {
     const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -874,8 +1045,13 @@
       state.tones = data.tones || [];
       state.lengths = data.lengths || [];
       state.starters = data.starters || {};
+      state.ttsVoices = data.tts_voices || [];
       state.stories = data.stories || [];
       state.datasetStats = data.dataset_stats || null;
+
+      el.ttsVoiceSelect.innerHTML = state.ttsVoices
+        .map((v) => `<option value="${escapeHtml(v.key)}">${escapeHtml(v.label)}</option>`)
+        .join("");
 
       state.selectedCategory = state.categories[0] || "রোমান্টিক গল্প";
       state.selectedTone = state.tones[0] || "";
@@ -893,6 +1069,7 @@
       populateDiscoveredModels(data.adapters || [], data.gguf_models || []);
       renderLibrary();
       renderDataset();
+      populateDatasetCategoryList();
     } catch (err) {
       showToast("সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি", true);
     }
@@ -954,11 +1131,31 @@
 
   // Studio Actions
   el.generateBtn.addEventListener("click", () => runGeneration({ continueExisting: false }));
-  el.continueBtn.addEventListener("click", () => runGeneration({ continueExisting: true }));
+  el.continueBtn.addEventListener("click", () => runGeneration({ continueExisting: true, nextChapter: false }));
+  el.nextChapterBtn.addEventListener("click", () => runGeneration({ continueExisting: true, nextChapter: true }));
   el.stopBtn.addEventListener("click", stopGeneration);
   el.clearStoryBtn.addEventListener("click", () => {
     if (state.editMode) toggleEditMode(false);
+    el.audioBar.classList.add("is-hidden");
     updateStoryDisplay("");
+  });
+  el.listenBtn.addEventListener("click", () => {
+    el.audioBar.classList.toggle("is-hidden");
+  });
+  el.closeAudioBarBtn.addEventListener("click", () => {
+    el.storyAudioPlayer.pause();
+    el.audioBar.classList.add("is-hidden");
+  });
+  el.synthesizeAudioBtn.addEventListener("click", synthesizeCurrentStoryAudio);
+  el.exportPdfBtn.addEventListener("click", () => {
+    openBanglaBookPdf({
+      title: el.titleInput.value.trim(),
+      category: state.selectedCategory,
+      tone: state.selectedTone,
+      characters: el.charactersInput.value.trim(),
+      setting: el.settingInput.value.trim(),
+      body: state.currentStory,
+    });
   });
   el.zenToggleBtn.addEventListener("click", () => {
     state.zen = !state.zen;
@@ -1017,6 +1214,8 @@
           tags: el.tagsInput.value.trim(),
           premise: el.premiseInput.value.trim(),
           title: el.titleInput.value.trim(),
+          characters: el.charactersInput.value.trim(),
+          setting: el.settingInput.value.trim(),
           story: state.currentStory,
         }),
       });
@@ -1044,10 +1243,25 @@
     el.titleInput.value = d.title || "";
     el.tagsInput.value = d.tags || "";
     el.premiseInput.value = d.premise || "";
+    el.charactersInput.value = d.characters || "";
+    el.settingInput.value = d.setting || "";
     renderCategories();
     updateStoryDisplay(d.body || "");
     switchView("studio");
     showToast("গল্পটি স্টুডিওতে খোলা হয়েছে — চাইলে এখান থেকেই চালিয়ে যান");
+  });
+
+  el.libraryPdfBtn.addEventListener("click", () => {
+    if (!state.selectedStoryData) return;
+    const d = state.selectedStoryData;
+    openBanglaBookPdf({
+      title: d.title,
+      category: d.category,
+      tone: d.tone,
+      characters: d.characters,
+      setting: d.setting,
+      body: d.body,
+    });
   });
 
   el.libraryDownloadBtn.addEventListener("click", () => {
@@ -1072,6 +1286,59 @@
       showToast("গল্পটি মুছে ফেলা হয়েছে");
     } catch (err) {
       showToast(err.message, true);
+    }
+  });
+
+  // Dataset Editor Actions
+  el.dsStoryInput.addEventListener("input", () => {
+    const words = countBanglaWords(el.dsStoryInput.value);
+    el.dsEditorWordCount.textContent = `${toBn(words)} শব্দ`;
+  });
+
+  el.addDatasetStoryBtn.addEventListener("click", async () => {
+    const story = el.dsStoryInput.value.trim();
+    const category = el.dsCatInput.value.trim();
+    if (!category || !story) {
+      showToast("ক্যাটাগরি এবং বাংলা গল্প উভয়ই লিখুন", true);
+      return;
+    }
+    el.addDatasetStoryBtn.disabled = true;
+    el.addDatasetStoryBtn.textContent = "সংরক্ষণ হচ্ছে...";
+    try {
+      const res = await fetch("/api/dataset/add-story", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category,
+          title: el.dsTitleInput.value.trim(),
+          tone: el.dsToneInput.value.trim(),
+          tags: el.dsTagsInput.value.trim(),
+          premise: el.dsPremiseInput.value.trim(),
+          story,
+          auto_prepare: el.dsAutoPrepareChk.checked,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "গল্প যোগ করা যায়নি");
+
+      state.datasetStats = data.dataset_stats || state.datasetStats;
+      state.categories = data.categories || state.categories;
+      state.tones = data.tones || state.tones;
+      renderCategories();
+      renderTones();
+      renderDataset();
+      populateDatasetCategoryList();
+
+      el.dsTitleInput.value = "";
+      el.dsPremiseInput.value = "";
+      el.dsStoryInput.value = "";
+      el.dsEditorWordCount.textContent = "০ শব্দ";
+      showToast(`গল্পটি data/raw/-এ যোগ হয়েছে (${toBn(data.saved.word_count)} শব্দ)`);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      el.addDatasetStoryBtn.disabled = false;
+      el.addDatasetStoryBtn.textContent = "ডেটাসেটে গল্প যোগ করুন";
     }
   });
 
