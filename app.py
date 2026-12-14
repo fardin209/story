@@ -44,6 +44,18 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Launch the KothaMahal Bangla Story Studio Web UI.")
     parser.add_argument("--host", type=str, default="127.0.0.1", help="Host address (default: 127.0.0.1).")
     parser.add_argument("--port", type=int, default=7860, help="Preferred port number (default: 7860).")
+    parser.add_argument(
+        "--autoload",
+        type=str,
+        default="",
+        help="Optional HuggingFace model ID to preload on startup (e.g., Qwen/Qwen2.5-0.5B-Instruct).",
+    )
+    parser.add_argument(
+        "--adapter",
+        type=str,
+        default="",
+        help="Optional LoRA adapter folder to pair with --autoload.",
+    )
     return parser.parse_args()
 
 
@@ -60,14 +72,24 @@ def main() -> int:
         )
         return 1
 
+    from story_ai.generator import BanglaStoryEngine
     from story_ai.server import create_app
+
+    engine = BanglaStoryEngine()
+    if args.autoload:
+        print(f"[INFO] Preloading {args.autoload}...", flush=True)
+        try:
+            msg = engine.load_transformers(args.autoload, adapter_path=args.adapter)
+            print(f"[INFO] {msg}", flush=True)
+        except Exception as exc:
+            print(f"[WARNING] Autoload failed ({exc}); you can load a model from the UI.", flush=True)
 
     chosen_port = _pick_available_port(args.host, args.port)
     url = f"http://{args.host}:{chosen_port}"
     print(f"\n  কথামহল (KothaMahal) — Bangla Story Studio", flush=True)
     print(f"  Running on local URL: {url}\n", flush=True)
 
-    app = create_app()
+    app = create_app(engine=engine)
     uvicorn.run(app, host=args.host, port=chosen_port, log_level="warning")
     return 0
 

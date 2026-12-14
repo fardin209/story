@@ -6,9 +6,10 @@ safetensors>=0.4.5
 sentencepiece>=0.2.0
 protobuf>=4.25.0
 
-# Studio Web Server (FastAPI + Uvicorn)
+# Studio Web Server & Bangla Audio Narration
 fastapi>=0.115.0
 uvicorn>=0.30.0
+edge-tts>=7.0.0
 
 # Optional: run Colab-exported GGUF models locally on GTX 1650 (or use Ollama)
 # llama-cpp-python>=0.3.0

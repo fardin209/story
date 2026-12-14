@@ -9,7 +9,7 @@ from threading import Event, Lock, Thread
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -21,7 +21,7 @@ from story_ai.config import (
     RAW_DATA_DIR,
     SAMPLE_DATA_DIR,
 )
-from story_ai.dataset_utils import prepare_training_files
+from story_ai.dataset_utils import add_raw_bangla_story, prepare_training_files
 from story_ai.formatting import StoryRequest, clean_generated_text, count_words, normalize_tags
 from story_ai.generator import (
     BANGLA_STORY_STARTERS,
@@ -36,6 +36,7 @@ from story_ai.generator import (
     read_saved_story,
     save_story_markdown,
 )
+from story_ai.tts import BANGLA_VOICES, synthesize_bangla_mp3
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -59,6 +60,8 @@ class GeneratePayload(BaseModel):
     tags: str = ""
     premise: str = ""
     title: str = ""
+    characters: str = ""
+    setting: str = ""
     max_new_tokens: int = Field(default=1000, ge=64, le=4096)
     temperature: float = Field(default=0.82, ge=0.0, le=1.6)
     top_p: float = Field(default=0.92, ge=0.1, le=1.0)
@@ -66,6 +69,7 @@ class GeneratePayload(BaseModel):
     seed: int = -1
     existing_story: str = ""
     continuation_direction: str = ""
+    chapter_number: int = Field(default=0, ge=0, le=50)
 
 
 class SaveStoryPayload(BaseModel):
@@ -75,7 +79,25 @@ class SaveStoryPayload(BaseModel):
     tags: str = ""
     premise: str = ""
     title: str = ""
+    characters: str = ""
+    setting: str = ""
     story: str
+
+
+class TtsPayload(BaseModel):
+    text: str
+    voice: str = "nabanita"
+    rate: str = "+0%"
+
+
+class AddDatasetStoryPayload(BaseModel):
+    category: str
+    title: str = ""
+    tone: str = ""
+    tags: str = ""
+    premise: str = ""
+    story: str
+    auto_prepare: bool = False
 
 
 def _has_real_files(directory: Path) -> bool:
@@ -131,6 +153,10 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
             "has_raw_files": _has_real_files(RAW_DATA_DIR),
             "starters": BANGLA_STORY_STARTERS,
             "stories": list_saved_stories_meta(),
+            "tts_voices": [
+                {"key": k, "label": v["label"], "short": v["short"]}
+                for k, v in BANGLA_VOICES.items()
+            ],
         }
 
     @app.get("/api/models/discover")
@@ -189,6 +215,8 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
             tags=normalize_tags(payload.tags),
             premise=payload.premise,
             title=payload.title,
+            characters=payload.characters,
+            setting=payload.setting,
         )
         gen_cfg = GenerationConfig(
             max_new_tokens=payload.max_new_tokens,
@@ -219,6 +247,7 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
                     existing_story=payload.existing_story,
                     continuation_direction=payload.continuation_direction,
                     stop_event=stop_event,
+                    chapter_number=payload.chapter_number,
                 ):
                     chunks.append(delta)
                     loop.call_soon_threadsafe(
@@ -286,6 +315,8 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
             tags=normalize_tags(payload.tags),
             premise=payload.premise,
             title=payload.title,
+            characters=payload.characters,
+            setting=payload.setting,
         )
         saved_path = save_story_markdown(req, payload.story)
         return {
@@ -332,5 +363,56 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
             "tones": load_available_tones(),
             "has_raw_files": _has_real_files(RAW_DATA_DIR),
         }
+
+    @app.post("/api/dataset/add-story")
+    async def add_dataset_story(payload: AddDatasetStoryPayload) -> dict[str, Any]:
+        try:
+            saved = await asyncio.to_thread(
+                add_raw_bangla_story,
+                category=payload.category,
+                story=payload.story,
+                title=payload.title,
+                tone=payload.tone,
+                tags=payload.tags,
+                premise=payload.premise,
+            )
+            stats = None
+            if payload.auto_prepare:
+                stats = await asyncio.to_thread(
+                    prepare_training_files,
+                    input_path=RAW_DATA_DIR,
+                    output_dir=PROCESSED_DATA_DIR,
+                    min_words=40,
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        return {
+            "ok": True,
+            "saved": saved,
+            "dataset_stats": stats or load_dataset_stats(),
+            "categories": load_available_categories(),
+            "tones": load_available_tones(),
+            "has_raw_files": True,
+        }
+
+    @app.post("/api/tts")
+    async def text_to_speech(payload: TtsPayload) -> Response:
+        try:
+            mp3_bytes = await synthesize_bangla_mp3(
+                text=payload.text,
+                voice_key=payload.voice,
+                rate=payload.rate,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+        return Response(
+            content=mp3_bytes,
+            media_type="audio/mpeg",
+            headers={"Content-Disposition": 'inline; filename="bangla-story.mp3"'},
+        )
 
     return app
