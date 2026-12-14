@@ -20,6 +20,7 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from story_ai.dataset_utils import (
+    add_raw_bangla_story,
     bangla_script_ratio,
     load_raw_records,
     looks_like_bijoy_ansi,
@@ -39,8 +40,10 @@ from story_ai.formatting import (
     normalize_bangla_unicode,
     normalize_category,
     normalize_tags,
+    to_bangla_digits,
 )
-from story_ai.generator import save_story_markdown
+from story_ai.generator import read_saved_story, save_story_markdown
+from story_ai.tts import strip_markdown_for_speech
 
 
 SAMPLE_BANGLA_BODY = (
@@ -109,11 +112,26 @@ class TestBanglaFormatting(unittest.TestCase):
         self.assertIn("ব্যবহারকারী", rendered)
 
     def test_continuation_and_cleanup(self) -> None:
-        req = StoryRequest(category="থ্রিলার ও রহস্য", tone="রহস্যময়")
+        req = StoryRequest(
+            category="থ্রিলার ও রহস্য",
+            tone="রহস্যময়",
+            characters="ইমরান ও নাদিয়া",
+            setting="পুরান ঢাকা",
+        )
+        prompt = build_user_prompt(req)
+        self.assertIn("প্রধান চরিত্রসমূহ: ইমরান ও নাদিয়া", prompt)
+        self.assertIn("স্থান ও পটভূমি: পুরান ঢাকা", prompt)
+
         msgs = build_continuation_messages(req, SAMPLE_BANGLA_BODY, direction="একটি নতুন সূত্র পাওয়া যায়।")
         self.assertEqual(len(msgs), 4)
         self.assertIn("একটি নতুন সূত্র", msgs[-1]["content"])
-        self.assertEqual(clean_generated_text("গল্প\n\n\n\nশেষ<|end_of_story|>"), "গল্প\n\nশেষ")
+
+        chap_msgs = build_continuation_messages(req, SAMPLE_BANGLA_BODY, chapter_number=2)
+        self.assertIn("## অধ্যায় ২", chap_msgs[-1]["content"])
+        self.assertEqual(to_bangla_digits(24), "২৪")
+
+        self.assertEqual(clean_generated_text("গল্প\n\n\n\nশেষ<|end_of_story|>\ufffd"), "গল্প\n\nশেষ")
+        self.assertEqual(strip_markdown_for_speech("# শিরোনাম\n\n**বোল্ড** লেখা।"), "শিরোনাম।\nবোল্ড লেখা।")
 
 
 class TestBanglaDatasetPipeline(unittest.TestCase):
@@ -186,12 +204,47 @@ class TestBanglaDatasetPipeline(unittest.TestCase):
 
     def test_save_story_markdown(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            req = StoryRequest(category="রোমান্টিক গল্প", title="টেস্ট গল্প", tags=["বৃষ্টি"])
+            req = StoryRequest(
+                category="রোমান্টিক গল্প",
+                title="টেস্ট গল্প",
+                tags=["বৃষ্টি"],
+                characters="নিহা ও রাফি",
+                setting="ধানমন্ডি",
+            )
             saved = save_story_markdown(req, SAMPLE_BANGLA_BODY, save_dir=Path(tmp))
             self.assertTrue(saved.exists())
-            content = saved.read_text(encoding="utf-8")
-            self.assertIn("রোমান্টিক গল্প", content)
-            self.assertIn("আষাঢ়ের সন্ধ্যা", content)
+            parsed = read_saved_story(saved.name, save_dir=Path(tmp))
+            self.assertEqual(parsed["category"], "রোমান্টিক গল্প")
+            self.assertEqual(parsed["characters"], "নিহা ও রাফি")
+            self.assertEqual(parsed["setting"], "ধানমন্ডি")
+            self.assertIn("আষাঢ়ের সন্ধ্যা", parsed["body"])
+
+    def test_add_raw_bangla_story_validation_and_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            res = add_raw_bangla_story(
+                category="রোমান্টিক গল্প",
+                title="নতুন গল্প",
+                tone="রোমান্টিক",
+                tags="বৃষ্টি, ঢাকা",
+                story=SAMPLE_BANGLA_BODY,
+                raw_dir=Path(tmp),
+            )
+            self.assertTrue(Path(res["path"]).exists())
+            self.assertGreaterEqual(res["word_count"], 50)
+
+            with self.assertRaises(ValueError):
+                add_raw_bangla_story(
+                    category="রোমান্টিক গল্প",
+                    story="Avgvi †mvbvi evsjv, Avwg †Zvgvq fv‡jvevwm| wPiw`b †Zvgvi AvKvk|" * 5,
+                    raw_dir=Path(tmp),
+                )
+
+            with self.assertRaises(ValueError):
+                add_raw_bangla_story(
+                    category="রোমান্টিক গল্প",
+                    story="খুব ছোট গল্প।",
+                    raw_dir=Path(tmp),
+                )
 
 
 class TestProjectIntegrity(unittest.TestCase):
@@ -253,6 +306,13 @@ class TestProjectIntegrity(unittest.TestCase):
         bad = client.get("/api/stories/..%2FREADME.md")
         self.assertIn(bad.status_code, (400, 404))
 
+        # TTS rejects empty text cleanly
+        bad_tts = client.post("/api/tts", json={"text": "   "})
+        self.assertEqual(bad_tts.status_code, 400)
+
+        # Bootstrap exposes tts_voices
+        self.assertGreaterEqual(len(data.get("tts_voices", [])), 2)
+
     def test_sse_delta_streaming_line_by_line(self) -> None:
         try:
             from fastapi.testclient import TestClient
@@ -267,7 +327,15 @@ class TestProjectIntegrity(unittest.TestCase):
                 self.backend = "fake"
                 self.model_label = "FakeBangla"
 
-            def generate_deltas(self, req, gen_cfg, existing_story="", continuation_direction="", stop_event=None):
+            def generate_deltas(
+                self,
+                req,
+                gen_cfg,
+                existing_story="",
+                continuation_direction="",
+                stop_event=None,
+                chapter_number=0,
+            ):
                 for chunk in ["# বৃষ্টির সন্ধ্যা\n\n", "প্রথম লাইন লেখা হলো।\n\n", "দ্বিতীয় লাইন এল।"]:
                     yield chunk
 
