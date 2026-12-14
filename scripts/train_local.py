@@ -162,7 +162,7 @@ def main() -> int:
         return 1
 
     use_cuda = torch.cuda.is_available()
-    use_bf16 = use_cuda and torch.cuda.is_bf16_supported()
+    use_bf16 = use_cuda and torch.cuda.get_device_capability(0)[0] >= 8
     use_fp16 = use_cuda and not use_bf16
 
     print("\n=== StoryForge AI (Bangla) — Local LoRA Training ===")
@@ -250,8 +250,10 @@ def main() -> int:
         print("[ERROR] No usable training sequences after tokenization. Increase --max-seq-length.")
         return 1
 
-    # Load model with VRAM-efficient settings
+    # Disable external HF hub kernel downloads so local training runs reliably offline
     model_kwargs: dict[str, Any] = {"low_cpu_mem_usage": True}
+    if "use_kernels" in inspect.signature(AutoModelForCausalLM.from_pretrained).parameters or True:
+        model_kwargs["use_kernels"] = False
 
     if cfg.use_4bit and use_cuda:
         try:
@@ -269,11 +271,23 @@ def main() -> int:
             cfg.use_4bit = False
 
     if not cfg.use_4bit:
-        model_kwargs["torch_dtype"] = (
-            torch.bfloat16 if use_bf16 else (torch.float16 if use_fp16 else torch.float32)
-        )
-
-    model = AutoModelForCausalLM.from_pretrained(cfg.base_model, **model_kwargs)
+        dtype = torch.bfloat16 if use_bf16 else (torch.float16 if use_fp16 else torch.float32)
+        try:
+            model = AutoModelForCausalLM.from_pretrained(cfg.base_model, dtype=dtype, **model_kwargs)
+        except TypeError:
+            model_kwargs.pop("use_kernels", None)
+            model = AutoModelForCausalLM.from_pretrained(cfg.base_model, torch_dtype=dtype, **model_kwargs)
+    else:
+        try:
+            model = AutoModelForCausalLM.from_pretrained(cfg.base_model, **model_kwargs)
+        except TypeError:
+            model_kwargs.pop("use_kernels", None)
+            model = AutoModelForCausalLM.from_pretrained(cfg.base_model, **model_kwargs)
+    if hasattr(model, "set_use_kernels"):
+        try:
+            model.set_use_kernels(False)
+        except Exception:
+            pass
     model.config.use_cache = False
 
     if not cfg.use_4bit and use_cuda:
@@ -282,7 +296,10 @@ def main() -> int:
     if cfg.use_4bit:
         model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=cfg.gradient_checkpointing)
     elif cfg.gradient_checkpointing:
-        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        if hasattr(model, "activation_checkpointing_enable"):
+            model.activation_checkpointing_enable(activation_checkpointing_kwargs={"use_reentrant": False})
+        else:
+            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         model.enable_input_require_grads()
 
     lora_config = LoraConfig(
@@ -320,9 +337,10 @@ def main() -> int:
             "labels": torch.tensor(batch_labels, dtype=torch.long),
         }
 
-    # Handle transformers version differences (eval_strategy vs evaluation_strategy)
+    # Handle transformers 4.x vs 5.x TrainingArguments differences
     ta_sig = inspect.signature(TrainingArguments.__init__).parameters
     eval_key = "eval_strategy" if "eval_strategy" in ta_sig else "evaluation_strategy"
+    warmup_key = "warmup_ratio" if "warmup_ratio" in ta_sig else "warmup_steps"
     has_val = val_dataset is not None and len(val_dataset) > 0
 
     training_kwargs: dict[str, Any] = {
@@ -333,7 +351,7 @@ def main() -> int:
         "num_train_epochs": cfg.num_train_epochs,
         "max_steps": cfg.max_steps,
         "learning_rate": cfg.learning_rate,
-        "warmup_ratio": cfg.warmup_ratio,
+        warmup_key: cfg.warmup_ratio if warmup_key == "warmup_ratio" else max(1, int(cfg.warmup_ratio * 20)),
         "weight_decay": cfg.weight_decay,
         "lr_scheduler_type": cfg.lr_scheduler_type,
         "fp16": use_fp16,
@@ -349,9 +367,15 @@ def main() -> int:
         "remove_unused_columns": False,
     }
     if cfg.gradient_checkpointing:
-        training_kwargs["gradient_checkpointing"] = True
-        if "gradient_checkpointing_kwargs" in ta_sig:
-            training_kwargs["gradient_checkpointing_kwargs"] = {"use_reentrant": False}
+        ckpt_key = "activation_checkpointing" if "activation_checkpointing" in ta_sig else "gradient_checkpointing"
+        ckpt_kw_key = (
+            "activation_checkpointing_kwargs"
+            if "activation_checkpointing_kwargs" in ta_sig
+            else "gradient_checkpointing_kwargs"
+        )
+        training_kwargs[ckpt_key] = True
+        if ckpt_kw_key in ta_sig:
+            training_kwargs[ckpt_kw_key] = {"use_reentrant": False}
 
     training_args = TrainingArguments(**training_kwargs)
 
