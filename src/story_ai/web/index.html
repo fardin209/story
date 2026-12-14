@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="bn" data-theme="night">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>কথামহল — বাংলা গল্প স্টুডিও</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="brand" id="brandBtn" type="button" aria-label="কথামহল মূল পাতা">
+          <svg class="brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+            <path d="M5 6.5C5 5.4 5.9 4.5 7 4.5H13.5V22.5H7C5.9 22.5 5 21.6 5 20.5V6.5Z" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M23 6.5C23 5.4 22.1 4.5 21 4.5H14.5V22.5H21C22.1 22.5 23 21.6 23 20.5V6.5Z" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M14 4.5V23.5" stroke="currentColor" stroke-width="1.4"/>
+            <circle cx="14" cy="11" r="1.6" fill="var(--accent)"/>
+          </svg>
+          <span class="brand-title">কথামহল</span>
+        </button>
+
+        <nav class="nav-tabs" role="tablist" aria-label="মূল নেভিগেশন">
+          <button class="nav-tab is-active" data-view="studio" role="tab" aria-selected="true" type="button">
+            রচনা
+          </button>
+          <button class="nav-tab" data-view="library" role="tab" aria-selected="false" type="button">
+            পাঠাগার
+            <span class="nav-count" id="libraryCountBadge">০</span>
+          </button>
+          <button class="nav-tab" data-view="dataset" role="tab" aria-selected="false" type="button">
+            ডেটাসেট
+          </button>
+        </nav>
+      </div>
+
+      <div class="topbar-right">
+        <button class="model-pill" id="openModelDrawerBtn" type="button" title="মডেল সংযুক্ত বা পরিবর্তন করুন">
+          <span class="status-dot" id="modelStatusDot"></span>
+          <span class="model-pill-text" id="modelStatusText">মডেল লোড করুন</span>
+          <svg class="icon-sm" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5.5 7.5L10 12L14.5 7.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+
+        <button class="icon-btn" id="themeToggleBtn" type="button" title="রাতের কালি / কাগজের পাতা" aria-label="থিম পরিবর্তন">
+          <svg class="icon-md theme-icon-sun" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M12 2.5V5M12 19V21.5M4.9 4.9L6.7 6.7M17.3 17.3L19.1 19.1M2.5 12H5M19 12H21.5M4.9 19.1L6.7 17.3M17.3 6.7L19.1 4.9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <svg class="icon-md theme-icon-moon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M20 14.5A8 8 0 0 1 9.5 4a8.2 8.2 0 1 0 10.5 10.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- ==================== VIEW 1: STUDIO ==================== -->
+    <main class="view is-active" id="view-studio">
+      <div class="studio-layout" id="studioLayout">
+        <!-- Left Composer Panel -->
+        <aside class="composer" id="composerPanel" aria-label="গল্পের নির্দেশনা">
+          <div class="composer-scroll">
+            <!-- Category Picker -->
+            <section class="field-group">
+              <div class="field-header">
+                <label class="field-label">ক্যাটাগরি</label>
+                <button class="text-action" id="addCustomCatToggle" type="button">+ নতুন ক্যাটাগরি</button>
+              </div>
+              <div class="chip-grid" id="categoryChips" role="radiogroup" aria-label="গল্পের ক্যাটাগরি"></div>
+              <div class="inline-add is-hidden" id="customCatBox">
+                <input
+                  type="text"
+                  id="customCatInput"
+                  class="input-control"
+                  placeholder="নিজের বাংলা ক্যাটাগরি লিখুন..."
+                />
+                <button class="btn-subtle" id="addCustomCatBtn" type="button">যোগ করুন</button>
+              </div>
+            </section>
+
+            <!-- Tone Picker -->
+            <section class="field-group">
+              <div class="field-header">
+                <label class="field-label">মেজাজ (টোন)</label>
+              </div>
+              <div class="chip-flow" id="toneChips" role="radiogroup" aria-label="গল্পের মেজাজ"></div>
+            </section>
+
+            <!-- Length Segmented Control -->
+            <section class="field-group">
+              <div class="field-header">
+                <label class="field-label">গল্পের দৈর্ঘ্য</label>
+                <span class="field-hint" id="lengthHint">~১০০–৩৫০ শব্দ</span>
+              </div>
+              <div class="segmented" id="lengthSegments" role="radiogroup" aria-label="গল্পের দৈর্ঘ্য"></div>
+            </section>
+
+            <!-- Premise + Inspire Me -->
+            <section class="field-group">
+              <div class="field-header">
+                <label class="field-label" for="premiseInput">মূল ভাবনা বা পটভূমি (ঐচ্ছিক)</label>
+                <button class="text-action accent-link" id="inspireBtn" type="button">
+                  <svg class="icon-xs" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                    <path d="M9 2L10.6 6.8L15.5 8.5L10.6 10.2L9 15L7.4 10.2L2.5 8.5L7.4 6.8L9 2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+                  </svg>
+                  আইডিয়া দিন
+                </button>
+              </div>
+              <textarea
+                id="premiseInput"
+                class="textarea-control"
+                rows="3"
+                placeholder="ফাঁকা রাখলে এআই নিজেই ক্যাটাগরি অনুযায়ী গল্পের প্লট তৈরি করবে..."
+              ></textarea>
+            </section>
+
+            <!-- Tags & Optional Title -->
+            <section class="field-group field-row-two">
+              <div>
+                <label class="field-label" for="tagsInput">থিম / ট্যাগ</label>
+                <input
+                  type="text"
+                  id="tagsInput"
+                  class="input-control"
+                  placeholder="বৃষ্টি, ঢাকা, পুরোনো প্রেম"
+                />
+              </div>
+              <div>
+                <label class="field-label" for="titleInput">শিরোনাম (ঐচ্ছিক)</label>
+                <input
+                  type="text"
+                  id="titleInput"
+                  class="input-control"
+                  placeholder="যেমন: শেষ ট্রেনের সহযাত্রী"
+                />
+              </div>
+            </section>
+
+            <!-- Collapsible Advanced Creative Controls -->
+            <details class="advanced-panel">
+              <summary class="advanced-summary">
+                <span>সৃজনশীলতা ও টোকেন সেটিংস</span>
+                <svg class="icon-sm chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                  <path d="M5.5 7.5L10 12L14.5 7.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </summary>
+
+              <div class="advanced-body">
+                <div class="slider-row">
+                  <div class="slider-meta">
+                    <label for="tempSlider">সৃজনশীলতা (Temperature)</label>
+                    <output id="tempVal">0.82</output>
+                  </div>
+                  <input type="range" id="tempSlider" min="0.1" max="1.4" step="0.05" value="0.82" />
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-meta">
+                    <label for="maxTokensSlider">সর্বোচ্চ টোকেন (Max Tokens)</label>
+                    <output id="maxTokensVal">700</output>
+                  </div>
+                  <input type="range" id="maxTokensSlider" min="160" max="2800" step="32" value="700" />
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-meta">
+                    <label for="topPSlider">বৈচিত্র্য (Top-P)</label>
+                    <output id="topPVal">0.92</output>
+                  </div>
+                  <input type="range" id="topPSlider" min="0.5" max="1.0" step="0.02" value="0.92" />
+                </div>
+
+                <div class="slider-row">
+                  <div class="slider-meta">
+                    <label for="repSlider">পুনরাবৃত্তি রোধ (Repetition Penalty)</label>
+                    <output id="repVal">1.12</output>
+                  </div>
+                  <input type="range" id="repSlider" min="1.0" max="1.35" step="0.02" value="1.12" />
+                </div>
+
+                <div class="seed-row">
+                  <label for="seedInput">Random Seed (-1 = প্রতিবার নতুন)</label>
+                  <input type="number" id="seedInput" class="input-control input-compact" value="-1" />
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- Sticky Primary Action Footer -->
+          <div class="composer-footer">
+            <button class="btn-primary btn-generate" id="generateBtn" type="button">
+              <svg class="icon-md" viewBox="0 0 22 22" fill="none" aria-hidden="true">
+                <path d="M15.8 3.8L18.2 6.2L8.4 16L4.5 17.5L6 13.6L15.8 3.8Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                <path d="M13.5 6.1L15.9 8.5" stroke="currentColor" stroke-width="1.6"/>
+              </svg>
+              <span id="generateBtnText">গল্প তৈরি করুন</span>
+              <kbd class="shortcut-kbd">Ctrl+↵</kbd>
+            </button>
+            <button class="btn-danger is-hidden" id="stopBtn" type="button">
+              <svg class="icon-sm" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+                <rect x="4" y="4" width="10" height="10" rx="1.5" fill="currentColor"/>
+              </svg>
+              থামান
+            </button>
+          </div>
+        </aside>
+
+        <!-- Right Immersive Manuscript Stage -->
+        <section class="manuscript-stage" aria-label="গল্পের পাণ্ডুলিপি">
+          <!-- Manuscript Utility Bar -->
+          <div class="manuscript-toolbar">
+            <div class="toolbar-left">
+              <button class="icon-btn" id="zenToggleBtn" type="button" title="মনোযোগ মোড (প্যানেল লুকান)">
+                <svg class="icon-md" viewBox="0 0 22 22" fill="none" aria-hidden="true">
+                  <rect x="3" y="4" width="16" height="14" rx="2" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M8.5 4V18" stroke="currentColor" stroke-width="1.5"/>
+                </svg>
+              </button>
+              <span class="active-genre-tag" id="activeGenreBadge">রোমান্টিক গল্প</span>
+              <span class="live-indicator is-hidden" id="streamingBadge">
+                <span class="pulse-dot"></span>
+                লেখা চলছে...
+              </span>
+            </div>
+
+            <div class="toolbar-right">
+              <div class="font-size-group" role="group" aria-label="অক্ষরের মাপ">
+                <button class="icon-btn icon-btn-sm" id="fontDecBtn" type="button" title="অক্ষর ছোট করুন">ক−</button>
+                <button class="icon-btn icon-btn-sm" id="fontIncBtn" type="button" title="অক্ষর বড় করুন">ক+</button>
+              </div>
+              <button class="toolbar-btn" id="editModeBtn" type="button" disabled title="গল্প সরাসরি সম্পাদনা করুন">
+                সম্পাদনা
+              </button>
+              <button class="toolbar-btn" id="copyStoryBtn" type="button" disabled title="ক্লিপবোর্ডে কপি করুন">
+                কপি
+              </button>
+              <button class="toolbar-btn" id="downloadStoryBtn" type="button" disabled title=".md ফাইল ডাউনলোড করুন">
+                ডাউনলোড
+              </button>
+              <button class="toolbar-btn toolbar-btn-accent" id="saveStoryBtn" type="button" disabled>
+                সংরক্ষণ
+              </button>
+            </div>
+          </div>
+
+          <!-- Scrollable Book Folio -->
+          <div class="manuscript-scroll" id="manuscriptScroll">
+            <!-- Empty / Welcome Folio State -->
+            <div class="folio-empty" id="emptyState">
+              <svg class="folio-ornament" viewBox="0 0 120 18" fill="none" aria-hidden="true">
+                <path d="M2 9H44M76 9H118" stroke="currentColor" stroke-width="1"/>
+                <path d="M60 2L66 9L60 16L54 9L60 2Z" stroke="currentColor" stroke-width="1.2"/>
+                <circle cx="60" cy="9" r="2" fill="var(--accent)"/>
+              </svg>
+
+              <h1 class="empty-heading">নতুন বাংলা গল্পের পাতা</h1>
+              <p class="empty-subtext">
+                বাম দিক থেকে ক্যাটাগরি ও মেজাজ বেছে নিয়ে <strong>গল্প তৈরি করুন</strong> চাপুন — অথবা নিচের যেকোনো একটি সূচনা বেছে নিন।
+              </p>
+
+              <div class="model-callout" id="emptyModelCallout">
+                <div class="callout-copy">
+                  <strong>শুরু করার আগে একটি মডেল লোড করুন</strong>
+                  <span>লোকাল LoRA, Colab থেকে তৈরি GGUF, অথবা Ollama — যেকোনো একটি বেছে নিন।</span>
+                </div>
+                <button class="btn-primary btn-sm" id="emptyLoadModelBtn" type="button">মডেল লোড করুন</button>
+              </div>
+
+              <div class="starter-list" id="emptyStarters"></div>
+            </div>
+
+            <!-- Active Story Reading / Streaming Folio -->
+            <article class="folio-reader is-hidden" id="readerCanvas">
+              <div class="folio-header-rule">
+                <svg class="folio-ornament-sm" viewBox="0 0 96 14" fill="none" aria-hidden="true">
+                  <path d="M2 7H36M60 7H94" stroke="currentColor" stroke-width="1"/>
+                  <path d="M48 2L53 7L48 12L43 7L48 2Z" stroke="currentColor" stroke-width="1.1"/>
+                </svg>
+              </div>
+              <div class="prose-body" id="proseOutput"></div>
+              <textarea
+                id="storyEditor"
+                class="story-editor is-hidden"
+                aria-label="গল্প সম্পাদনা"
+              ></textarea>
+            </article>
+          </div>
+
+          <!-- Bottom Stats & Continuation Bar -->
+          <div class="manuscript-footer">
+            <div class="continuation-bar is-hidden" id="continuationBar">
+              <input
+                type="text"
+                id="continuationInput"
+                class="input-control cont-input"
+                placeholder="পরবর্তী দৃশ্যের দিকনির্দেশনা (ঐচ্ছিক) — যেমন: হঠাৎ পুরোনো চিঠির রহস্য ফাঁস হয়..."
+              />
+              <button class="btn-secondary" id="continueBtn" type="button">গল্প চালিয়ে যান</button>
+              <button class="btn-ghost-sm" id="clearStoryBtn" type="button" title="পাতা পরিষ্কার করুন">নতুন পাতা</button>
+            </div>
+            <div class="manuscript-stats">
+              <span id="wordCountStat">০ শব্দ</span>
+              <span class="stat-sep" aria-hidden="true">/</span>
+              <span id="readTimeStat">পাঠকাল ০ মিনিট</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ==================== VIEW 2: LIBRARY ==================== -->
+    <main class="view" id="view-library">
+      <div class="library-layout">
+        <aside class="library-sidebar">
+          <div class="library-search-box">
+            <input
+              type="search"
+              id="librarySearchInput"
+              class="input-control"
+              placeholder="গল্প বা ক্যাটাগরি খুঁজুন..."
+            />
+          </div>
+          <div class="library-filter-chips" id="libraryFilterChips"></div>
+          <div class="library-list" id="libraryList"></div>
+        </aside>
+
+        <section class="library-reader" id="libraryReaderPane">
+          <div class="library-reader-empty" id="libraryReaderEmpty">
+            <h2>আপনার সংরক্ষিত পাঠাগার</h2>
+            <p>বাম তালিকা থেকে যেকোনো গল্প নির্বাচন করুন, অথবা রচনা পাতায় নতুন গল্প তৈরি করে সংরক্ষণ করুন।</p>
+          </div>
+
+          <div class="library-reader-content is-hidden" id="libraryReaderContent">
+            <div class="library-reader-bar">
+              <div class="library-meta-tags" id="libraryReaderMeta"></div>
+              <div class="library-actions">
+                <button class="toolbar-btn toolbar-btn-accent" id="openInStudioBtn" type="button">স্টুডিওতে খুলুন</button>
+                <button class="toolbar-btn" id="libraryDownloadBtn" type="button">ডাউনলোড</button>
+                <button class="toolbar-btn toolbar-btn-danger" id="libraryDeleteBtn" type="button">মুছে ফেলুন</button>
+              </div>
+            </div>
+            <article class="prose-body library-prose" id="libraryProseBody"></article>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- ==================== VIEW 3: DATASET & TRAINING ==================== -->
+    <main class="view" id="view-dataset">
+      <div class="dataset-container">
+        <div class="dataset-top">
+          <div>
+            <h1 class="page-heading">বাংলা ডেটাসেট ও ট্রেইনিং</h1>
+            <p class="page-desc" id="datasetSourceDesc">
+              আপনার নিজের বাংলা গল্পগুলো <code>data/raw/</code> ফোল্ডারে রেখে এক ক্লিকে পরিষ্কার ও ভাগ করুন।
+            </p>
+          </div>
+          <button class="btn-primary" id="prepareDatasetBtn" type="button">ডেটাসেট প্রস্তুত করুন</button>
+        </div>
+
+        <div class="metrics-strip" id="datasetMetrics"></div>
+
+        <div class="dataset-grid">
+          <section class="panel-block">
+            <h2 class="panel-title">ক্যাটাগরি অনুযায়ী গল্পের বণ্টন</h2>
+            <div class="bar-chart" id="categoryBars"></div>
+          </section>
+
+          <section class="panel-block">
+            <h2 class="panel-title">ট্রেইনিং কমান্ড</h2>
+            <p class="panel-note">
+              ডেটাসেট প্রস্তুত হলে নিচের যেকোনো পদ্ধতিতে আপনার নিজস্ব বাংলা মডেল ট্রেইন করুন:
+            </p>
+            <div class="cmd-block">
+              <div class="cmd-head">
+                <span>লোকাল GTX 1650 (4 GB VRAM) — দ্রুত টেস্ট</span>
+                <button class="text-action copy-cmd-btn" data-cmd=".venv\Scripts\python scripts/train_local.py --profile local_4gb_qwen05b --epochs 3" type="button">কপি</button>
+              </div>
+              <pre><code>.venv\Scripts\python scripts/train_local.py --profile local_4gb_qwen05b --epochs 3</code></pre>
+            </div>
+
+            <div class="cmd-block">
+              <div class="cmd-head">
+                <span>Google Colab T4 (16 GB) — সেরা বাংলা মানের জন্য</span>
+              </div>
+              <p class="cmd-desc">
+                <code>notebooks/train_colab_qlora.ipynb</code> ফাইলটি Colab-এ আপলোড করুন, <code>data/processed/train.jsonl</code> ও <code>val.jsonl</code> দিন এবং <strong>Qwen2.5-3B</strong> বা <strong>Gemma-3-4B</strong> ট্রেইন করে <code>Q4_K_M .gguf</code> এক্সপোর্ট করে <code>models/</code> ফোল্ডারে রাখুন।
+              </p>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ==================== SLIDE-OVER MODEL DRAWER ==================== -->
+  <div class="drawer-backdrop is-hidden" id="modelDrawerBackdrop" aria-hidden="true"></div>
+  <aside class="drawer is-hidden" id="modelDrawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="drawer-header">
+      <div>
+        <h2 id="drawerTitle">মডেল সেটিংস</h2>
+        <p class="drawer-subtitle" id="drawerActiveStatus">কোনো মডেল লোড করা হয়নি</p>
+      </div>
+      <button class="icon-btn" id="closeModelDrawerBtn" type="button" aria-label="বন্ধ করুন">
+        <svg class="icon-md" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+          <path d="M5 5L15 15M15 5L5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="segmented drawer-tabs" id="backendTabs" role="tablist">
+        <button class="seg-btn is-active" data-backend="transformers" type="button">Transformers + LoRA</button>
+        <button class="seg-btn" data-backend="gguf" type="button">GGUF (GTX 1650)</button>
+        <button class="seg-btn" data-backend="ollama" type="button">Ollama</button>
+      </div>
+
+      <!-- Transformers Pane -->
+      <div class="backend-pane" id="pane-transformers">
+        <div class="field-group">
+          <label class="field-label" for="baseModelInput">Base Model (HuggingFace)</label>
+          <input
+            type="text"
+            id="baseModelInput"
+            class="input-control"
+            value="Qwen/Qwen2.5-0.5B-Instruct"
+            placeholder="Qwen/Qwen2.5-0.5B-Instruct"
+          />
+          <div class="preset-pills">
+            <button class="preset-chip" data-model="Qwen/Qwen2.5-0.5B-Instruct" type="button">Qwen2.5 0.5B (লোকাল)</button>
+            <button class="preset-chip" data-model="Qwen/Qwen3-0.6B" type="button">Qwen3 0.6B</button>
+            <button class="preset-chip" data-model="Qwen/Qwen2.5-3B-Instruct" type="button">Qwen2.5 3B</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="field-header">
+            <label class="field-label" for="adapterSelect">ট্রেইন করা LoRA Adapter (outputs/)</label>
+            <button class="text-action" id="refreshModelsBtn" type="button">রিফ্রেশ</button>
+          </div>
+          <select id="adapterSelect" class="input-control">
+            <option value="">কোনো LoRA নয় — শুধু Base Model</option>
+          </select>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="promptFormatSelect">Prompt Format</label>
+          <select id="promptFormatSelect" class="input-control">
+            <option value="chat">Chat (Instruct মডেল — প্রস্তাবিত)</option>
+            <option value="completion">Completion (Base মডেল)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- GGUF Pane -->
+      <div class="backend-pane is-hidden" id="pane-gguf">
+        <div class="field-group">
+          <div class="field-header">
+            <label class="field-label" for="ggufSelect">GGUF মডেল ফাইল (models/*.gguf)</label>
+            <button class="text-action" id="refreshGgufBtn" type="button">রিফ্রেশ</button>
+          </div>
+          <select id="ggufSelect" class="input-control">
+            <option value="">models/ ফোল্ডারে কোনো .gguf ফাইল নেই</option>
+          </select>
+          <input
+            type="text"
+            id="ggufManualInput"
+            class="input-control"
+            placeholder="অথবা সম্পূর্ণ ফাইল পাথ লিখুন (models/bangla-story-q4_k_m.gguf)"
+          />
+        </div>
+        <div class="slider-row">
+          <div class="slider-meta">
+            <label for="gpuLayersInput">GPU Layers (-1 = সব লেয়ার GPU-তে)</label>
+            <output id="gpuLayersVal">-1</output>
+          </div>
+          <input type="range" id="gpuLayersInput" min="-1" max="50" step="1" value="-1" />
+        </div>
+      </div>
+
+      <!-- Ollama Pane -->
+      <div class="backend-pane is-hidden" id="pane-ollama">
+        <div class="field-group">
+          <label class="field-label" for="ollamaModelInput">Ollama মডেলের নাম</label>
+          <input
+            type="text"
+            id="ollamaModelInput"
+            class="input-control"
+            value="bangla-story"
+            placeholder="যেমন: bangla-story বা qwen2.5:3b"
+          />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="ollamaUrlInput">Ollama Server URL</label>
+          <input
+            type="text"
+            id="ollamaUrlInput"
+            class="input-control"
+            value="http://localhost:11434"
+          />
+        </div>
+      </div>
+
+      <div class="drawer-feedback is-hidden" id="drawerFeedback" role="status"></div>
+    </div>
+
+    <div class="drawer-footer">
+      <button class="btn-primary" id="loadModelConfirmBtn" type="button">মডেল লোড করুন</button>
+      <button class="btn-subtle is-hidden" id="unloadModelBtn" type="button">আনলোড করুন</button>
+    </div>
+  </aside>
+
+  <!-- Toast Stack -->
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
