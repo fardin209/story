@@ -375,13 +375,10 @@ class BanglaStoryEngine:
             tokenizer.pad_token = tokenizer.eos_token
 
         load_kwargs: dict[str, Any] = {"low_cpu_mem_usage": True}
-        sig = inspect.signature(AutoModelForCausalLM.from_pretrained).parameters
-        if "dtype" in sig:
-            load_kwargs["dtype"] = dtype
-        else:
-            load_kwargs["torch_dtype"] = dtype
-
-        model = AutoModelForCausalLM.from_pretrained(resolved_base, **load_kwargs)
+        try:
+            model = AutoModelForCausalLM.from_pretrained(resolved_base, dtype=dtype, **load_kwargs)
+        except TypeError:
+            model = AutoModelForCausalLM.from_pretrained(resolved_base, torch_dtype=dtype, **load_kwargs)
         if use_cuda:
             model.to("cuda")
 
@@ -584,6 +581,8 @@ class BanglaStoryEngine:
                     model.generate(**gen_kwargs)
             except Exception as exc:
                 error_holder.append(exc)
+            finally:
+                streamer.end()
 
         thread = Thread(target=_worker, daemon=True)
         thread.start()

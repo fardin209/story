@@ -94,6 +94,13 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
     if WEB_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 
+    @app.middleware("http")
+    async def no_cache_ui_assets(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store, must-revalidate"
+        return response
+
     @app.get("/")
     async def serve_index() -> FileResponse:
         index_file = WEB_DIR / "index.html"

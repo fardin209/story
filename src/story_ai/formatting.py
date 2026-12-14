@@ -205,9 +205,9 @@ def build_continuation_messages(
 
 
 def clean_generated_text(text: str) -> str:
-    """Strip stop markers and trailing formatting artifacts from model output."""
+    """Strip stop markers, incomplete UTF-8 replacement chars, and trailing artifacts."""
     cleaned = normalize_bangla_unicode(text)
-    cleaned = cleaned.replace("<|end_of_story|>", "")
+    cleaned = cleaned.replace("<|end_of_story|>", "").replace("\ufffd", "")
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
     return cleaned.strip()
 
