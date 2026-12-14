@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 import csv
+from datetime import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -364,3 +365,72 @@ def prepare_training_files(
         json.dumps(stats, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     return stats
+
+
+def add_raw_bangla_story(
+    category: str,
+    story: str,
+    title: str = "",
+    tone: str = "",
+    tags: str = "",
+    premise: str = "",
+    raw_dir: Path | None = None,
+    min_words: int = 40,
+    min_bangla_ratio: float = 0.60,
+) -> dict[str, Any]:
+    """Validate and save a single Bangla story as a UTF-8 .txt file inside data/raw/<category>/."""
+    from story_ai.config import RAW_DATA_DIR
+
+    target_root = raw_dir or RAW_DATA_DIR
+    clean_cat = normalize_category(category)
+    clean_body = clean_story_text(story)
+
+    if not clean_cat:
+        raise ValueError("একটি ক্যাটাগরি নির্বাচন বা টাইপ করুন।")
+    if not clean_body:
+        raise ValueError("গল্পের মূল লেখা ফাঁকা রাখা যাবে না।")
+    if looks_like_bijoy_ansi(clean_body):
+        raise ValueError(
+            "বিজয় (Bijoy ANSI) ফন্টের লেখা শনাক্ত হয়েছে! আগে ইউনিকোড বাংলায় (অভ্র/UTF-8) রূপান্তর করে দিন।"
+        )
+
+    bn_ratio = bangla_script_ratio(clean_body)
+    if bn_ratio < min_bangla_ratio:
+        raise ValueError(
+            f"গল্পটিতে বাংলা অক্ষরের অনুপাত কম ({bn_ratio * 100:.0f}%) — কমপক্ষে {int(min_bangla_ratio * 100)}% ইউনিকোড বাংলা হতে হবে।"
+        )
+
+    words = count_words(clean_body)
+    if words < min_words:
+        raise ValueError(f"গল্পটি বড্ড ছোট ({words} শব্দ) — ট্রেইনিংয়ের জন্য অন্তত {min_words} শব্দ লিখুন।")
+
+    safe_cat_dir = re.sub(r'[<>:"/\\|?*]+', "_", clean_cat).strip(" .") or "সাধারণ গল্প"
+    clean_title = normalize_bangla_unicode(title).strip()
+    slug_source = clean_title or clean_body[:36]
+    safe_slug = re.sub(r"[^\w\u0980-\u09FF-]+", "_", slug_source).strip("_")[:48] or "story"
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    cat_dir = target_root / safe_cat_dir
+    cat_dir.mkdir(parents=True, exist_ok=True)
+    file_path = cat_dir / f"{ts}_{safe_slug}.txt"
+
+    meta_lines = ["---", f"category: {clean_cat}"]
+    if clean_title:
+        meta_lines.append(f"title: {clean_title}")
+    if tone and tone.strip():
+        meta_lines.append(f"tone: {normalize_bangla_unicode(tone).strip()}")
+    norm_tags = normalize_tags(tags)
+    if norm_tags:
+        meta_lines.append(f"tags: {', '.join(norm_tags)}")
+    if premise and premise.strip():
+        meta_lines.append(f"premise: {normalize_bangla_unicode(premise).strip()}")
+    meta_lines.extend(["---", "", clean_body, ""])
+
+    file_path.write_text("\n".join(meta_lines), encoding="utf-8")
+    return {
+        "path": str(file_path),
+        "filename": file_path.name,
+        "category": clean_cat,
+        "word_count": words,
+        "bangla_ratio": round(bn_ratio, 3),
+    }

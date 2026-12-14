@@ -182,6 +182,10 @@ def save_story_markdown(req: StoryRequest, story_text: str, save_dir: Path = SAV
         header_lines.append(f"- **দৈর্ঘ্য:** {req.length}")
     if req.tags:
         header_lines.append(f"- **ট্যাগ:** {', '.join(req.tags)}")
+    if req.characters:
+        header_lines.append(f"- **চরিত্র:** {req.characters}")
+    if req.setting:
+        header_lines.append(f"- **পটভূমি:** {req.setting}")
     if req.premise:
         header_lines.append(f"- **মূল ভাবনা:** {req.premise}")
     header_lines.append(f"- **শব্দ সংখ্যা:** {count_words(story_text)}")
@@ -203,6 +207,8 @@ def _parse_saved_markdown(path: Path) -> dict[str, Any]:
     tone = ""
     length = ""
     tags = ""
+    characters = ""
+    setting = ""
     premise = ""
 
     for line in header.splitlines():
@@ -217,6 +223,10 @@ def _parse_saved_markdown(path: Path) -> dict[str, Any]:
             length = stripped.split(":**", 1)[1].strip()
         elif stripped.startswith("- **ট্যাগ:**"):
             tags = stripped.split(":**", 1)[1].strip()
+        elif stripped.startswith("- **চরিত্র:**"):
+            characters = stripped.split(":**", 1)[1].strip()
+        elif stripped.startswith("- **পটভূমি:**"):
+            setting = stripped.split(":**", 1)[1].strip()
         elif stripped.startswith("- **মূল ভাবনা:**"):
             premise = stripped.split(":**", 1)[1].strip()
 
@@ -232,6 +242,8 @@ def _parse_saved_markdown(path: Path) -> dict[str, Any]:
         "tone": tone,
         "length": length,
         "tags": tags,
+        "characters": characters,
+        "setting": setting,
         "premise": premise,
         "word_count": count_words(body),
         "excerpt": plain_excerpt,
@@ -296,6 +308,28 @@ class BanglaStoryEngine:
         self._ollama_url: str = "http://localhost:11434"
         self._ollama_model: str = ""
 
+    def get_hardware_info(self) -> dict[str, Any]:
+        """Return detected GPU/CUDA status for UI display."""
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                props = torch.cuda.get_device_properties(0)
+                return {
+                    "cuda": True,
+                    "device": torch.cuda.get_device_name(0),
+                    "vram_gb": round(props.total_memory / (1024**3), 1),
+                    "torch_version": torch.__version__,
+                }
+            return {
+                "cuda": False,
+                "device": "CPU",
+                "vram_gb": 0.0,
+                "torch_version": torch.__version__,
+            }
+        except Exception:
+            return {"cuda": False, "device": "CPU", "vram_gb": 0.0, "torch_version": ""}
+
     def get_status(self) -> dict[str, Any]:
         return {
             "loaded": self.backend is not None,
@@ -303,6 +337,7 @@ class BanglaStoryEngine:
             "model_label": self.model_label,
             "device": self.device_label,
             "prompt_format": self.prompt_format,
+            "hardware": self.get_hardware_info(),
         }
 
     def unload(self) -> None:
@@ -362,7 +397,8 @@ class BanglaStoryEngine:
             raise ValueError("একটি Base Model ID দিন (যেমন: Qwen/Qwen2.5-0.5B-Instruct)।")
 
         use_cuda = torch.cuda.is_available()
-        use_bf16 = use_cuda and torch.cuda.is_bf16_supported()
+        # Native hardware bf16 requires Ampere+ (compute capability >= 8.0); GTX 1650 (7.5) is fastest in fp16
+        use_bf16 = use_cuda and torch.cuda.get_device_capability(0)[0] >= 8
         dtype = torch.bfloat16 if use_bf16 else (torch.float16 if use_cuda else torch.float32)
 
         tokenizer_source = (
@@ -376,7 +412,9 @@ class BanglaStoryEngine:
 
         load_kwargs: dict[str, Any] = {"low_cpu_mem_usage": True}
         try:
-            model = AutoModelForCausalLM.from_pretrained(resolved_base, dtype=dtype, **load_kwargs)
+            model = AutoModelForCausalLM.from_pretrained(
+                resolved_base, dtype=dtype, use_kernels=False, **load_kwargs
+            )
         except TypeError:
             model = AutoModelForCausalLM.from_pretrained(resolved_base, torch_dtype=dtype, **load_kwargs)
         if use_cuda:
@@ -389,6 +427,7 @@ class BanglaStoryEngine:
             model = PeftModel.from_pretrained(model, str(adapter_dir))
             adapter_note = f" + LoRA ({adapter_dir.name})"
 
+        model.config.use_cache = True
         model.eval()
         self._hf_model = model
         self._hf_tokenizer = tokenizer
@@ -460,6 +499,7 @@ class BanglaStoryEngine:
         req: StoryRequest,
         existing_story: str = "",
         continuation_direction: str = "",
+        chapter_number: int = 0,
     ) -> list[dict[str, str]]:
         if existing_story.strip():
             return build_continuation_messages(
@@ -467,6 +507,7 @@ class BanglaStoryEngine:
                 existing_story=existing_story,
                 direction=continuation_direction,
                 system_prompt=self.system_prompt,
+                chapter_number=chapter_number,
             )
         return [
             {"role": "system", "content": self.system_prompt},
@@ -480,6 +521,7 @@ class BanglaStoryEngine:
         existing_story: str = "",
         continuation_direction: str = "",
         stop_event: Event | None = None,
+        chapter_number: int = 0,
     ) -> Iterator[str]:
         """Yield raw incremental text chunks (deltas) as they arrive from the model."""
         if not self.backend:
@@ -489,15 +531,15 @@ class BanglaStoryEngine:
 
         if self.backend == "transformers":
             yield from self._delta_transformers(
-                req, gen_cfg, existing_story, continuation_direction, stop_event
+                req, gen_cfg, existing_story, continuation_direction, stop_event, chapter_number
             )
         elif self.backend == "gguf":
             yield from self._delta_gguf(
-                req, gen_cfg, existing_story, continuation_direction, stop_event
+                req, gen_cfg, existing_story, continuation_direction, stop_event, chapter_number
             )
         elif self.backend == "ollama":
             yield from self._delta_ollama(
-                req, gen_cfg, existing_story, continuation_direction, stop_event
+                req, gen_cfg, existing_story, continuation_direction, stop_event, chapter_number
             )
         else:
             raise RuntimeError(f"Unknown backend: {self.backend}")
@@ -530,6 +572,7 @@ class BanglaStoryEngine:
         existing_story: str,
         continuation_direction: str,
         stop_event: Event | None,
+        chapter_number: int = 0,
     ) -> Iterator[str]:
         import torch
         from transformers import StoppingCriteria, StoppingCriteriaList, TextIteratorStreamer
@@ -543,7 +586,7 @@ class BanglaStoryEngine:
         model = self._hf_model
 
         if self.prompt_format == "chat" and hasattr(tokenizer, "apply_chat_template") and tokenizer.chat_template:
-            messages = self._build_messages(req, existing_story, continuation_direction)
+            messages = self._build_messages(req, existing_story, continuation_direction, chapter_number)
             prompt = apply_chat_template_safe(tokenizer, messages, add_generation_prompt=True)
         else:
             prompt = format_completion_prompt(req)
@@ -553,16 +596,18 @@ class BanglaStoryEngine:
         inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
         streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
 
+        eos_ids = getattr(model.generation_config, "eos_token_id", None) or tokenizer.eos_token_id
         gen_kwargs: dict[str, Any] = {
             **inputs,
             "streamer": streamer,
             "max_new_tokens": int(gen_cfg.max_new_tokens),
+            "use_cache": True,
             "do_sample": gen_cfg.temperature > 0.0,
             "temperature": max(float(gen_cfg.temperature), 1e-4),
             "top_p": float(gen_cfg.top_p),
             "top_k": int(gen_cfg.top_k),
             "repetition_penalty": float(gen_cfg.repetition_penalty),
-            "eos_token_id": tokenizer.eos_token_id,
+            "eos_token_id": eos_ids,
             "pad_token_id": tokenizer.pad_token_id,
         }
 
@@ -577,7 +622,7 @@ class BanglaStoryEngine:
 
         def _worker() -> None:
             try:
-                with torch.no_grad():
+                with torch.inference_mode():
                     model.generate(**gen_kwargs)
             except Exception as exc:
                 error_holder.append(exc)
@@ -606,8 +651,9 @@ class BanglaStoryEngine:
         existing_story: str,
         continuation_direction: str,
         stop_event: Event | None,
+        chapter_number: int = 0,
     ) -> Iterator[str]:
-        messages = self._build_messages(req, existing_story, continuation_direction)
+        messages = self._build_messages(req, existing_story, continuation_direction, chapter_number)
         kwargs: dict[str, Any] = {
             "messages": messages,
             "max_tokens": int(gen_cfg.max_new_tokens),
@@ -636,8 +682,9 @@ class BanglaStoryEngine:
         existing_story: str,
         continuation_direction: str,
         stop_event: Event | None,
+        chapter_number: int = 0,
     ) -> Iterator[str]:
-        messages = self._build_messages(req, existing_story, continuation_direction)
+        messages = self._build_messages(req, existing_story, continuation_direction, chapter_number)
         options: dict[str, Any] = {
             "num_predict": int(gen_cfg.max_new_tokens),
             "temperature": float(gen_cfg.temperature),

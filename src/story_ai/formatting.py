@@ -15,6 +15,12 @@ from story_ai.config import DEFAULT_SYSTEM_PROMPT, LENGTH_ALIASES, LENGTH_BUCKET
 
 
 BANGLA_WORD_RE = re.compile(r"[\u0980-\u09FF]+|[A-Za-z0-9]+")
+_BN_DIGIT_MAP = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
+
+
+def to_bangla_digits(value: int | str) -> str:
+    """Convert ASCII digits into Bengali numerals."""
+    return str(value).translate(_BN_DIGIT_MAP)
 
 
 @dataclass
@@ -27,6 +33,8 @@ class StoryRequest:
     tags: list[str] = field(default_factory=list)
     premise: str = ""
     title: str = ""
+    characters: str = ""
+    setting: str = ""
 
 
 def normalize_bangla_unicode(text: str) -> str:
@@ -107,10 +115,15 @@ def build_user_prompt(req: StoryRequest) -> str:
     tags = normalize_tags(req.tags)
     if tags:
         lines.append(f"থিম/ট্যাগ: {', '.join(tags)}")
+    if req.characters and req.characters.strip():
+        lines.append(f"প্রধান চরিত্রসমূহ: {normalize_bangla_unicode(req.characters).strip()}")
+    if req.setting and req.setting.strip():
+        lines.append(f"স্থান ও পটভূমি: {normalize_bangla_unicode(req.setting).strip()}")
     if req.premise and req.premise.strip():
         lines.append(f"মূল ভাবনা: {normalize_bangla_unicode(req.premise).strip()}")
     if req.title and req.title.strip():
         lines.append(f"প্রস্তাবিত শিরোনাম: {normalize_bangla_unicode(req.title).strip()}")
+    lines.append("নির্দেশনা পুনরাবৃত্তি না করে সরাসরি '# শিরোনাম' দিয়ে গল্পটি লেখা শুরু করো।")
     return "\n".join(lines)
 
 
@@ -170,6 +183,10 @@ def format_completion_prompt(req: StoryRequest) -> str:
         header.append(f"দৈর্ঘ্য: {length}")
     if tags:
         header.append(f"ট্যাগ: {', '.join(tags)}")
+    if req.characters and req.characters.strip():
+        header.append(f"চরিত্র: {normalize_bangla_unicode(req.characters).strip()}")
+    if req.setting and req.setting.strip():
+        header.append(f"পটভূমি: {normalize_bangla_unicode(req.setting).strip()}")
     if req.premise and req.premise.strip():
         header.append(f"মূল ভাবনা: {normalize_bangla_unicode(req.premise).strip()}")
     if req.title and req.title.strip():
@@ -188,12 +205,20 @@ def build_continuation_messages(
     existing_story: str,
     direction: str = "",
     system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+    chapter_number: int = 0,
 ) -> list[dict[str, str]]:
-    """Build multi-turn chat messages to continue an already-generated Bangla story."""
-    follow_up = (
-        "গল্পটি যেখান থেকে শেষ হয়েছে ঠিক সেখান থেকেই ধারাবাহিকভাবে এগিয়ে নিয়ে যাও। "
-        "একই চরিত্র, ভাষাশৈলী ও আবহ বজায় রাখো এবং সম্পূর্ণ বাংলায় লেখো।"
-    )
+    """Build multi-turn chat messages to continue or add a new chapter to a Bangla story."""
+    if chapter_number >= 2:
+        bn_chap = to_bangla_digits(chapter_number)
+        follow_up = (
+            f"গল্পটির পরবর্তী নতুন অধ্যায় লেখো। শুরুতেই '## অধ্যায় {bn_chap}' শিরোনাম দিয়ে "
+            "আগের চরিত্র, পটভূমি, ভাষাশৈলী ও কাহিনির ধারাবাহিকতা বজায় রেখে সম্পূর্ণ বাংলায় পরবর্তী অধ্যায়টি লেখো।"
+        )
+    else:
+        follow_up = (
+            "গল্পটি যেখান থেকে শেষ হয়েছে ঠিক সেখান থেকেই ধারাবাহিকভাবে এগিয়ে নিয়ে যাও। "
+            "একই চরিত্র, ভাষাশৈলী ও আবহ বজায় রাখো এবং সম্পূর্ণ বাংলায় লেখো।"
+        )
     if direction and direction.strip():
         follow_up += f" পরবর্তী ঘটনার দিকনির্দেশনা: {normalize_bangla_unicode(direction).strip()}"
     return [
