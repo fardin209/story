@@ -220,6 +220,39 @@ class TestProjectIntegrity(unittest.TestCase):
                 ]
                 ast.parse("\n".join(clean_lines))
 
+    def test_web_studio_assets_and_api_routes(self) -> None:
+        web_dir = PROJECT_ROOT / "src" / "story_ai" / "web"
+        self.assertTrue((web_dir / "index.html").exists())
+        self.assertTrue((web_dir / "styles.css").exists())
+        self.assertTrue((web_dir / "app.js").exists())
+
+        try:
+            from fastapi.testclient import TestClient
+            from story_ai.server import create_app
+        except ImportError:
+            self.skipTest("fastapi/httpx not installed in base Python")
+
+        client = TestClient(create_app())
+
+        res_index = client.get("/")
+        self.assertEqual(res_index.status_code, 200)
+        self.assertIn("কথামহল", res_index.text)
+
+        self.assertEqual(client.get("/static/styles.css").status_code, 200)
+        self.assertEqual(client.get("/static/app.js").status_code, 200)
+
+        boot = client.get("/api/bootstrap")
+        self.assertEqual(boot.status_code, 200)
+        data = boot.json()
+        self.assertIn("categories", data)
+        self.assertIn("lengths", data)
+        self.assertIn("starters", data)
+        self.assertFalse(data["model"]["loaded"])
+
+        # Reject path traversal on saved story lookup
+        bad = client.get("/api/stories/..%2FREADME.md")
+        self.assertIn(bad.status_code, (400, 404))
+
 
 if __name__ == "__main__":
     unittest.main()
