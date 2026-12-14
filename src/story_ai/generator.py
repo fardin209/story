@@ -1,4 +1,4 @@
-"""Multi-backend Bangla story inference engine.
+"""Multi-backend Bangla story inference engine & library helpers.
 
 Supports three local inference backends behind one interface:
 1. `transformers` — HuggingFace CausalLM + optional local/Colab LoRA adapter
@@ -9,10 +9,11 @@ Supports three local inference backends behind one interface:
 from __future__ import annotations
 
 from datetime import datetime
+import inspect
 import json
 from pathlib import Path
 import re
-from threading import Thread
+from threading import Event, Thread
 from typing import Any, Iterator
 import urllib.error
 import urllib.request
@@ -36,6 +37,76 @@ from story_ai.formatting import (
     count_words,
     format_completion_prompt,
 )
+
+
+BANGLA_STORY_STARTERS: dict[str, list[dict[str, str]]] = {
+    "রোমান্টিক গল্প": [
+        {
+            "title": "ধানমন্ডির বৃষ্টিভেজা ক্যাফে",
+            "tone": "রোমান্টিক ও আবেগঘন",
+            "tags": "বৃষ্টি, পুরোনো প্রেম, ঢাকা",
+            "premise": "পাঁচ বছর পর বর্ষার সন্ধ্যায় পুরোনো এক ক্যাফেতে হঠাৎ দেখা হয় নিহা ও রাফির।",
+        },
+        {
+            "title": "রাতের ট্রেনের সহযাত্রী",
+            "tone": "অন্তরঙ্গ ও সংবেদনশীল",
+            "tags": "রেলভ্রমণ, রাত, অচেনা আকর্ষণ",
+            "premise": "চট্টগ্রামগামী রাতের ট্রেনের এসি কামরায় দীর্ঘ আলাপে কাছাকাছি আসে দুই অচেনা প্রাপ্তবয়স্ক মানুষ।",
+        },
+    ],
+    "থ্রিলার ও রহস্য": [
+        {
+            "title": "পুরান ঢাকার বন্ধ তালা",
+            "tone": "রহস্যময় ও টানটান",
+            "tags": "গোয়েন্দা, পুরান ঢাকা, গুপ্তচিঠি",
+            "premise": "এক প্রবীণ সাংবাদিকের মৃত্যুর পর তার আলমারির ভেতর পাওয়া যায় লাল কালিতে লেখা এক সাংকেতিক ডায়েরি।",
+        },
+        {
+            "title": "রাত দুটোর অচেনা ফোনকল",
+            "tone": "রহস্যময় ও টানটান",
+            "tags": "ষড়যন্ত্র, রাত, আইনজীবী",
+            "premise": "আদালতে যাওয়ার আগের রাতে এক অজানা নম্বর থেকে ফোন পেয়ে কর্পোরেট আইনজীবী নাদিয়া জানতে পারে তার ফাইলটি জাল।",
+        },
+    ],
+    "ভৌতিক ও অতিপ্রাকৃত": [
+        {
+            "title": "বটতলার জমিদারবাড়ি",
+            "tone": "গা ছমছমে ও ভৌতিক",
+            "tags": "পুরোনো বাড়ি, অতিপ্রাকৃত, গ্রামবাংলা",
+            "premise": "অমাবস্যার রাতে তথ্যচিত্রের শুটিং করতে গিয়ে প্রাচীন জমিদারবাড়ির দোতলায় নূপুরের শব্দ শোনে দুই বন্ধু।",
+        },
+        {
+            "title": "কুয়াশাঘেরা খেয়াঘাট",
+            "tone": "গা ছমছমে ও ভৌতিক",
+            "tags": "নদী, কুয়াশা, নিঃশব্দ মাঝি",
+            "premise": "শীতের মধ্যরাতে শেষ লঞ্চ মিস করে এক নিঃশব্দ মাঝির নৌকায় নদী পার হতে গিয়ে অদ্ভুত অভিজ্ঞতার মুখে পড়ে ফারহান।",
+        },
+    ],
+    "সামাজিক ও আবেগঘন": [
+        {
+            "title": "অব্যক্ত চিঠির বাক্স",
+            "tone": "বাস্তবধর্মী ও গভীর",
+            "tags": "পরিবার, স্মৃতি, জীবনবোধ",
+            "premise": "পুরোনো বাড়ি ছাড়ার আগে স্টোররুম থেকে মায়ের না-পাঠানো একগোছা নীল খামের চিঠি খুঁজে পায় অরিত্র।",
+        },
+    ],
+    "কল্পবিজ্ঞান": [
+        {
+            "title": "স্মৃতির বণিক: ঢাকা ২০৮৪",
+            "tone": "বাস্তবধর্মী ও গভীর",
+            "tags": "ভবিষ্যৎ ঢাকা, স্মৃতি, সাইবারপাঙ্ক",
+            "premise": "২০৮৪ সালের ঢাকায় যেখানে সুখস্মৃতি বিক্রি হয়, সেখানে এক স্মৃতি-সংগ্রাহকের হাতে আসে নব্বইয়ের দশকের বিরল এক বর্ষার দুপুর।",
+        },
+    ],
+    "ডার্ক ফ্যান্টাসি": [
+        {
+            "title": "নক্ষত্রহীন প্রাসাদের শপথ",
+            "tone": "রহস্যময় ও টানটান",
+            "tags": "প্রাচীন শাপ, জাদু, নিষিদ্ধ রাজ্য",
+            "premise": "শতবর্ষী এক অভিশাপ ভাঙতে নিষিদ্ধ নগরের তোরণ পেরিয়ে অচেনা রক্ষীর মুখোমুখি হয় এক বিদ্রোহী নাবিক।",
+        },
+    ],
+}
 
 
 def discover_lora_adapters(outputs_dir: Path = OUTPUTS_DIR) -> list[str]:
@@ -120,12 +191,97 @@ def save_story_markdown(req: StoryRequest, story_text: str, save_dir: Path = SAV
     return file_path
 
 
+def _parse_saved_markdown(path: Path) -> dict[str, Any]:
+    """Extract structured title, metadata, and clean body from a saved story .md file."""
+    raw = path.read_text(encoding="utf-8", errors="replace")
+    parts = re.split(r"\r?\n---\r?\n", raw, maxsplit=1)
+    header = parts[0] if len(parts) == 2 else ""
+    body = parts[1].strip() if len(parts) == 2 else raw.strip()
+
+    title = path.stem
+    category = "সাধারণ গল্প"
+    tone = ""
+    length = ""
+    tags = ""
+    premise = ""
+
+    for line in header.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("# "):
+            title = stripped[2:].strip()
+        elif stripped.startswith("- **ক্যাটাগরি:**"):
+            category = stripped.split(":**", 1)[1].strip()
+        elif stripped.startswith("- **মেজাজ:**"):
+            tone = stripped.split(":**", 1)[1].strip()
+        elif stripped.startswith("- **দৈর্ঘ্য:**"):
+            length = stripped.split(":**", 1)[1].strip()
+        elif stripped.startswith("- **ট্যাগ:**"):
+            tags = stripped.split(":**", 1)[1].strip()
+        elif stripped.startswith("- **মূল ভাবনা:**"):
+            premise = stripped.split(":**", 1)[1].strip()
+
+    plain_excerpt = re.sub(r"^#+\s*", "", body, flags=re.MULTILINE).replace("\n", " ").strip()
+    if len(plain_excerpt) > 160:
+        plain_excerpt = plain_excerpt[:160].rstrip() + "…"
+
+    mtime = datetime.fromtimestamp(path.stat().st_mtime)
+    return {
+        "filename": path.name,
+        "title": title,
+        "category": category,
+        "tone": tone,
+        "length": length,
+        "tags": tags,
+        "premise": premise,
+        "word_count": count_words(body),
+        "excerpt": plain_excerpt,
+        "body": body,
+        "saved_at": mtime.strftime("%Y-%m-%d %H:%M"),
+    }
+
+
+def list_saved_stories_meta(save_dir: Path = SAVED_STORIES_DIR) -> list[dict[str, Any]]:
+    """Return metadata summaries for all saved stories, newest first."""
+    if not save_dir.exists():
+        return []
+    items: list[dict[str, Any]] = []
+    for path in sorted(save_dir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            meta = _parse_saved_markdown(path)
+            meta_without_body = {k: v for k, v in meta.items() if k != "body"}
+            items.append(meta_without_body)
+        except Exception:
+            continue
+    return items
+
+
+def read_saved_story(filename: str, save_dir: Path = SAVED_STORIES_DIR) -> dict[str, Any]:
+    """Safely read a saved story markdown file by basename."""
+    if Path(filename).name != filename or not filename.endswith(".md"):
+        raise ValueError("Invalid story filename.")
+    path = save_dir / filename
+    if not path.exists():
+        raise FileNotFoundError(f"Story not found: {filename}")
+    return _parse_saved_markdown(path)
+
+
+def delete_saved_story(filename: str, save_dir: Path = SAVED_STORIES_DIR) -> None:
+    """Safely delete a saved story markdown file by basename."""
+    if Path(filename).name != filename or not filename.endswith(".md"):
+        raise ValueError("Invalid story filename.")
+    path = save_dir / filename
+    if not path.exists():
+        raise FileNotFoundError(f"Story not found: {filename}")
+    path.unlink()
+
+
 class BanglaStoryEngine:
     """Manages model loading and streaming Bangla story generation."""
 
     def __init__(self) -> None:
         self.backend: str | None = None
-        self.model_label: str = "কোনো মডেল লোড করা হয়নি (No model loaded)"
+        self.model_label: str = "কোনো মডেল লোড করা হয়নি"
+        self.device_label: str = ""
         self.prompt_format: str = "chat"
         self.system_prompt: str = DEFAULT_SYSTEM_PROMPT
 
@@ -140,13 +296,23 @@ class BanglaStoryEngine:
         self._ollama_url: str = "http://localhost:11434"
         self._ollama_model: str = ""
 
+    def get_status(self) -> dict[str, Any]:
+        return {
+            "loaded": self.backend is not None,
+            "backend": self.backend,
+            "model_label": self.model_label,
+            "device": self.device_label,
+            "prompt_format": self.prompt_format,
+        }
+
     def unload(self) -> None:
         """Release currently loaded model weights from memory/VRAM."""
         self._hf_model = None
         self._hf_tokenizer = None
         self._llama = None
         self.backend = None
-        self.model_label = "কোনো মডেল লোড করা হয়নি (No model loaded)"
+        self.model_label = "কোনো মডেল লোড করা হয়নি"
+        self.device_label = ""
         try:
             import gc
             import torch
@@ -169,7 +335,7 @@ class BanglaStoryEngine:
             from transformers import AutoModelForCausalLM, AutoTokenizer
         except ImportError as exc:
             raise RuntimeError(
-                "PyTorch/Transformers not installed. Install dependencies from README.md first."
+                "PyTorch/Transformers ইনস্টল করা নেই। README.md দেখে dependencies ইনস্টল করুন।"
             ) from exc
 
         self.unload()
@@ -193,22 +359,29 @@ class BanglaStoryEngine:
                     )
 
         if not resolved_base:
-            raise ValueError("Please provide a Base Model ID (e.g., Qwen/Qwen2.5-0.5B-Instruct).")
+            raise ValueError("একটি Base Model ID দিন (যেমন: Qwen/Qwen2.5-0.5B-Instruct)।")
 
         use_cuda = torch.cuda.is_available()
         use_bf16 = use_cuda and torch.cuda.is_bf16_supported()
         dtype = torch.bfloat16 if use_bf16 else (torch.float16 if use_cuda else torch.float32)
 
-        tokenizer_source = str(adapter_dir) if (adapter_dir and (adapter_dir / "tokenizer_config.json").exists()) else resolved_base
+        tokenizer_source = (
+            str(adapter_dir)
+            if (adapter_dir and (adapter_dir / "tokenizer_config.json").exists())
+            else resolved_base
+        )
         tokenizer = AutoTokenizer.from_pretrained(tokenizer_source)
         if tokenizer.pad_token is None:
             tokenizer.pad_token = tokenizer.eos_token
 
-        model = AutoModelForCausalLM.from_pretrained(
-            resolved_base,
-            torch_dtype=dtype,
-            low_cpu_mem_usage=True,
-        )
+        load_kwargs: dict[str, Any] = {"low_cpu_mem_usage": True}
+        sig = inspect.signature(AutoModelForCausalLM.from_pretrained).parameters
+        if "dtype" in sig:
+            load_kwargs["dtype"] = dtype
+        else:
+            load_kwargs["torch_dtype"] = dtype
+
+        model = AutoModelForCausalLM.from_pretrained(resolved_base, **load_kwargs)
         if use_cuda:
             model.to("cuda")
 
@@ -225,9 +398,9 @@ class BanglaStoryEngine:
         self.backend = "transformers"
         self.prompt_format = resolved_format
 
-        device_desc = torch.cuda.get_device_name(0) if use_cuda else "CPU"
-        self.model_label = f"Transformers: {resolved_base}{adapter_note} [{device_desc}]"
-        return f"✅ মডেল লোড হয়েছে: {self.model_label}"
+        self.device_label = torch.cuda.get_device_name(0) if use_cuda else "CPU"
+        self.model_label = f"{resolved_base}{adapter_note}"
+        return f"মডেল লোড হয়েছে: {self.model_label} [{self.device_label}]"
 
     def load_gguf(self, gguf_path: str, n_ctx: int = 4096, n_gpu_layers: int = -1) -> str:
         """Load a quantized .gguf model via llama-cpp-python (great for 4 GB GTX 1650!)."""
@@ -235,13 +408,12 @@ class BanglaStoryEngine:
             from llama_cpp import Llama
         except ImportError as exc:
             raise RuntimeError(
-                "llama-cpp-python is not installed. Install it (`pip install llama-cpp-python`) "
-                "or use the Ollama backend to run GGUF models."
+                "llama-cpp-python ইনস্টল করা নেই। `pip install llama-cpp-python` চালান অথবা Ollama ব্যাকএন্ড ব্যবহার করুন।"
             ) from exc
 
         path = Path(gguf_path.strip())
         if not path.exists():
-            raise FileNotFoundError(f"GGUF file not found: {path}")
+            raise FileNotFoundError(f"GGUF ফাইল পাওয়া যায়নি: {path}")
 
         self.unload()
         self._llama = Llama(
@@ -252,14 +424,15 @@ class BanglaStoryEngine:
         )
         self.backend = "gguf"
         self.prompt_format = "chat"
-        self.model_label = f"GGUF (llama.cpp): {path.name}"
-        return f"✅ GGUF মডেল লোড হয়েছে: {self.model_label}"
+        self.device_label = f"GGUF (GPU layers: {n_gpu_layers})"
+        self.model_label = path.name
+        return f"GGUF মডেল লোড হয়েছে: {path.name}"
 
     def connect_ollama(self, model_name: str, base_url: str = "http://localhost:11434") -> str:
         """Connect to a running local Ollama server."""
         model_name = model_name.strip()
         if not model_name:
-            raise ValueError("Please enter an Ollama model name (e.g., bangla-story or qwen2.5:3b).")
+            raise ValueError("Ollama মডেলের নাম দিন (যেমন: bangla-story বা qwen2.5:3b)।")
 
         self.unload()
         url = base_url.rstrip("/")
@@ -269,7 +442,7 @@ class BanglaStoryEngine:
                 tags_data = json.loads(resp.read().decode("utf-8"))
         except Exception as exc:
             raise RuntimeError(
-                f"Could not reach Ollama at {url}. Start Ollama first (`ollama serve`). Error: {exc}"
+                f"{url}-এ Ollama সার্ভার পাওয়া যায়নি। আগে `ollama serve` চালু করুন। ({exc})"
             ) from exc
 
         available = [m.get("name", "") for m in tags_data.get("models", [])]
@@ -277,12 +450,13 @@ class BanglaStoryEngine:
         self._ollama_url = url
         self._ollama_model = model_name
         self.prompt_format = "chat"
-        self.model_label = f"Ollama: {model_name} ({url})"
+        self.device_label = "Ollama Local"
+        self.model_label = model_name
 
         warn = ""
         if available and not any(name == model_name or name.startswith(f"{model_name}:") for name in available):
-            warn = f" (⚠️ Not in local Ollama list yet: {', '.join(available[:5])})"
-        return f"✅ Ollama সংযুক্ত হয়েছে: {self.model_label}{warn}"
+            warn = f" (সতর্কতা: লোকাল তালিকায় নেই — {', '.join(available[:5])})"
+        return f"Ollama সংযুক্ত হয়েছে: {model_name}{warn}"
 
     def _build_messages(
         self,
@@ -308,21 +482,28 @@ class BanglaStoryEngine:
         gen_cfg: GenerationConfig,
         existing_story: str = "",
         continuation_direction: str = "",
+        stop_event: Event | None = None,
     ) -> Iterator[str]:
         """Yield cumulative Bangla story text as tokens stream in."""
         if not self.backend:
             raise RuntimeError(
-                "আগে একটি মডেল লোড করুন! বাম পাশের 'মডেল সেটিংস' থেকে একটি মডেল লোড করে আবার চেষ্টা করুন।"
+                "আগে একটি মডেল লোড করুন — উপরের ডানদিকের 'মডেল লোড করুন' বাটনে ক্লিক করে মডেল সংযুক্ত করুন।"
             )
 
         prefix = f"{existing_story.strip()}\n\n" if existing_story.strip() else ""
 
         if self.backend == "transformers":
-            yield from self._stream_transformers(req, gen_cfg, existing_story, continuation_direction, prefix)
+            yield from self._stream_transformers(
+                req, gen_cfg, existing_story, continuation_direction, prefix, stop_event
+            )
         elif self.backend == "gguf":
-            yield from self._stream_gguf(req, gen_cfg, existing_story, continuation_direction, prefix)
+            yield from self._stream_gguf(
+                req, gen_cfg, existing_story, continuation_direction, prefix, stop_event
+            )
         elif self.backend == "ollama":
-            yield from self._stream_ollama(req, gen_cfg, existing_story, continuation_direction, prefix)
+            yield from self._stream_ollama(
+                req, gen_cfg, existing_story, continuation_direction, prefix, stop_event
+            )
         else:
             raise RuntimeError(f"Unknown backend: {self.backend}")
 
@@ -333,9 +514,10 @@ class BanglaStoryEngine:
         existing_story: str,
         continuation_direction: str,
         prefix: str,
+        stop_event: Event | None,
     ) -> Iterator[str]:
         import torch
-        from transformers import TextIteratorStreamer
+        from transformers import StoppingCriteria, StoppingCriteriaList, TextIteratorStreamer
 
         if gen_cfg.seed >= 0:
             torch.manual_seed(gen_cfg.seed)
@@ -356,7 +538,7 @@ class BanglaStoryEngine:
         inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
         streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
 
-        gen_kwargs = {
+        gen_kwargs: dict[str, Any] = {
             **inputs,
             "streamer": streamer,
             "max_new_tokens": int(gen_cfg.max_new_tokens),
@@ -368,6 +550,13 @@ class BanglaStoryEngine:
             "eos_token_id": tokenizer.eos_token_id,
             "pad_token_id": tokenizer.pad_token_id,
         }
+
+        if stop_event is not None:
+            class _EventStopper(StoppingCriteria):
+                def __call__(self, input_ids: Any, scores: Any, **kwargs: Any) -> bool:
+                    return stop_event.is_set()
+
+            gen_kwargs["stopping_criteria"] = StoppingCriteriaList([_EventStopper()])
 
         error_holder: list[Exception] = []
 
@@ -385,8 +574,10 @@ class BanglaStoryEngine:
         for piece in streamer:
             chunks.append(piece)
             yield clean_generated_text(prefix + "".join(chunks))
+            if stop_event is not None and stop_event.is_set():
+                break
 
-        thread.join()
+        thread.join(timeout=5)
         if error_holder:
             raise error_holder[0]
 
@@ -397,6 +588,7 @@ class BanglaStoryEngine:
         existing_story: str,
         continuation_direction: str,
         prefix: str,
+        stop_event: Event | None,
     ) -> Iterator[str]:
         messages = self._build_messages(req, existing_story, continuation_direction)
         kwargs: dict[str, Any] = {
@@ -413,6 +605,8 @@ class BanglaStoryEngine:
 
         chunks: list[str] = []
         for event in self._llama.create_chat_completion(**kwargs):
+            if stop_event is not None and stop_event.is_set():
+                break
             delta = event.get("choices", [{}])[0].get("delta", {}).get("content", "")
             if delta:
                 chunks.append(delta)
@@ -425,6 +619,7 @@ class BanglaStoryEngine:
         existing_story: str,
         continuation_direction: str,
         prefix: str,
+        stop_event: Event | None,
     ) -> Iterator[str]:
         messages = self._build_messages(req, existing_story, continuation_direction)
         options: dict[str, Any] = {
@@ -458,6 +653,8 @@ class BanglaStoryEngine:
         try:
             with urllib.request.urlopen(http_req, timeout=180) as resp:
                 for raw_line in resp:
+                    if stop_event is not None and stop_event.is_set():
+                        break
                     line = raw_line.decode("utf-8", errors="replace").strip()
                     if not line:
                         continue
@@ -467,4 +664,4 @@ class BanglaStoryEngine:
                         chunks.append(piece)
                         yield clean_generated_text(prefix + "".join(chunks))
         except urllib.error.URLError as exc:
-            raise RuntimeError(f"Ollama streaming failed: {exc}") from exc
+            raise RuntimeError(f"Ollama স্ট্রিমিং ব্যর্থ হয়েছে: {exc}") from exc
