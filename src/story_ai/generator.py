@@ -476,6 +476,35 @@ class BanglaStoryEngine:
             {"role": "user", "content": build_user_prompt(req)},
         ]
 
+    def generate_deltas(
+        self,
+        req: StoryRequest,
+        gen_cfg: GenerationConfig,
+        existing_story: str = "",
+        continuation_direction: str = "",
+        stop_event: Event | None = None,
+    ) -> Iterator[str]:
+        """Yield raw incremental text chunks (deltas) as they arrive from the model."""
+        if not self.backend:
+            raise RuntimeError(
+                "আগে একটি মডেল লোড করুন — উপরের ডানদিকের 'মডেল লোড করুন' বাটনে ক্লিক করে মডেল সংযুক্ত করুন।"
+            )
+
+        if self.backend == "transformers":
+            yield from self._delta_transformers(
+                req, gen_cfg, existing_story, continuation_direction, stop_event
+            )
+        elif self.backend == "gguf":
+            yield from self._delta_gguf(
+                req, gen_cfg, existing_story, continuation_direction, stop_event
+            )
+        elif self.backend == "ollama":
+            yield from self._delta_ollama(
+                req, gen_cfg, existing_story, continuation_direction, stop_event
+            )
+        else:
+            raise RuntimeError(f"Unknown backend: {self.backend}")
+
     def generate_stream(
         self,
         req: StoryRequest,
@@ -485,35 +514,24 @@ class BanglaStoryEngine:
         stop_event: Event | None = None,
     ) -> Iterator[str]:
         """Yield cumulative Bangla story text as tokens stream in."""
-        if not self.backend:
-            raise RuntimeError(
-                "আগে একটি মডেল লোড করুন — উপরের ডানদিকের 'মডেল লোড করুন' বাটনে ক্লিক করে মডেল সংযুক্ত করুন।"
-            )
-
         prefix = f"{existing_story.strip()}\n\n" if existing_story.strip() else ""
+        chunks: list[str] = []
+        for piece in self.generate_deltas(
+            req=req,
+            gen_cfg=gen_cfg,
+            existing_story=existing_story,
+            continuation_direction=continuation_direction,
+            stop_event=stop_event,
+        ):
+            chunks.append(piece)
+            yield clean_generated_text(prefix + "".join(chunks))
 
-        if self.backend == "transformers":
-            yield from self._stream_transformers(
-                req, gen_cfg, existing_story, continuation_direction, prefix, stop_event
-            )
-        elif self.backend == "gguf":
-            yield from self._stream_gguf(
-                req, gen_cfg, existing_story, continuation_direction, prefix, stop_event
-            )
-        elif self.backend == "ollama":
-            yield from self._stream_ollama(
-                req, gen_cfg, existing_story, continuation_direction, prefix, stop_event
-            )
-        else:
-            raise RuntimeError(f"Unknown backend: {self.backend}")
-
-    def _stream_transformers(
+    def _delta_transformers(
         self,
         req: StoryRequest,
         gen_cfg: GenerationConfig,
         existing_story: str,
         continuation_direction: str,
-        prefix: str,
         stop_event: Event | None,
     ) -> Iterator[str]:
         import torch
@@ -570,10 +588,11 @@ class BanglaStoryEngine:
         thread = Thread(target=_worker, daemon=True)
         thread.start()
 
-        chunks: list[str] = []
         for piece in streamer:
-            chunks.append(piece)
-            yield clean_generated_text(prefix + "".join(chunks))
+            if piece:
+                cleaned_piece = piece.replace("<|end_of_story|>", "")
+                if cleaned_piece:
+                    yield cleaned_piece
             if stop_event is not None and stop_event.is_set():
                 break
 
@@ -581,13 +600,12 @@ class BanglaStoryEngine:
         if error_holder:
             raise error_holder[0]
 
-    def _stream_gguf(
+    def _delta_gguf(
         self,
         req: StoryRequest,
         gen_cfg: GenerationConfig,
         existing_story: str,
         continuation_direction: str,
-        prefix: str,
         stop_event: Event | None,
     ) -> Iterator[str]:
         messages = self._build_messages(req, existing_story, continuation_direction)
@@ -603,22 +621,21 @@ class BanglaStoryEngine:
         if gen_cfg.seed >= 0:
             kwargs["seed"] = int(gen_cfg.seed)
 
-        chunks: list[str] = []
         for event in self._llama.create_chat_completion(**kwargs):
             if stop_event is not None and stop_event.is_set():
                 break
             delta = event.get("choices", [{}])[0].get("delta", {}).get("content", "")
             if delta:
-                chunks.append(delta)
-                yield clean_generated_text(prefix + "".join(chunks))
+                cleaned_piece = delta.replace("<|end_of_story|>", "")
+                if cleaned_piece:
+                    yield cleaned_piece
 
-    def _stream_ollama(
+    def _delta_ollama(
         self,
         req: StoryRequest,
         gen_cfg: GenerationConfig,
         existing_story: str,
         continuation_direction: str,
-        prefix: str,
         stop_event: Event | None,
     ) -> Iterator[str]:
         messages = self._build_messages(req, existing_story, continuation_direction)
@@ -649,7 +666,6 @@ class BanglaStoryEngine:
             method="POST",
         )
 
-        chunks: list[str] = []
         try:
             with urllib.request.urlopen(http_req, timeout=180) as resp:
                 for raw_line in resp:
@@ -661,7 +677,8 @@ class BanglaStoryEngine:
                     data = json.loads(line)
                     piece = data.get("message", {}).get("content", "")
                     if piece:
-                        chunks.append(piece)
-                        yield clean_generated_text(prefix + "".join(chunks))
+                        cleaned_piece = piece.replace("<|end_of_story|>", "")
+                        if cleaned_piece:
+                            yield cleaned_piece
         except urllib.error.URLError as exc:
             raise RuntimeError(f"Ollama স্ট্রিমিং ব্যর্থ হয়েছে: {exc}") from exc

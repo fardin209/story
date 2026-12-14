@@ -285,6 +285,10 @@
                   <path d="M48 2L53 7L48 12L43 7L48 2Z" stroke="currentColor" stroke-width="1.1"/>
                 </svg>
               </div>
+              <div class="thinking-row is-hidden" id="thinkingIndicator" aria-live="polite">
+                <span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span>গল্পের লাইন সাজানো হচ্ছে...</span>
+              </div>
               <div class="prose-body" id="proseOutput"></div>
               <textarea
                 id="storyEditor"
@@ -293,6 +297,13 @@
               ></textarea>
             </article>
           </div>
+
+          <button class="scroll-live-btn is-hidden" id="scrollLiveBtn" type="button" aria-label="চলমান লাইনে যান">
+            <svg class="icon-xs" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+              <path d="M9 3.5V14.5M9 14.5L4.5 10M9 14.5L13.5 10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            নিচে যান
+          </button>
 
           <!-- Bottom Stats & Continuation Bar -->
           <div class="manuscript-footer">

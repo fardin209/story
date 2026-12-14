@@ -253,6 +253,34 @@ class TestProjectIntegrity(unittest.TestCase):
         bad = client.get("/api/stories/..%2FREADME.md")
         self.assertIn(bad.status_code, (400, 404))
 
+    def test_sse_delta_streaming_line_by_line(self) -> None:
+        try:
+            from fastapi.testclient import TestClient
+            from story_ai.generator import BanglaStoryEngine
+            from story_ai.server import create_app
+        except ImportError:
+            self.skipTest("fastapi/httpx not installed in base Python")
+
+        class FakeStreamingEngine(BanglaStoryEngine):
+            def __init__(self) -> None:
+                super().__init__()
+                self.backend = "fake"
+                self.model_label = "FakeBangla"
+
+            def generate_deltas(self, req, gen_cfg, existing_story="", continuation_direction="", stop_event=None):
+                for chunk in ["# বৃষ্টির সন্ধ্যা\n\n", "প্রথম লাইন লেখা হলো।\n\n", "দ্বিতীয় লাইন এল।"]:
+                    yield chunk
+
+        client = TestClient(create_app(engine=FakeStreamingEngine()))
+        with client.stream("POST", "/api/generate/stream", json={"category": "রোমান্টিক গল্প"}) as resp:
+            self.assertEqual(resp.status_code, 200)
+            body = "".join(resp.iter_text())
+
+        self.assertIn("event: start", body)
+        self.assertIn("event: delta", body)
+        self.assertIn("প্রথম লাইন লেখা হলো।", body)
+        self.assertIn("event: done", body)
+
 
 if __name__ == "__main__":
     unittest.main()

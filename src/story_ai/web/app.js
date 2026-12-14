@@ -4,6 +4,16 @@
 
 (() => {
   const BN_DIGITS = ["০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯"];
+  const bnSegmenter =
+    typeof Intl !== "undefined" && Intl.Segmenter
+      ? new Intl.Segmenter("bn", { granularity: "grapheme" })
+      : null;
+
+  function splitGraphemes(str) {
+    if (!str) return [];
+    if (bnSegmenter) return Array.from(bnSegmenter.segment(str), (s) => s.segment);
+    return Array.from(str);
+  }
 
   function toBn(num) {
     return String(num).replace(/\d/g, (d) => BN_DIGITS[Number(d)]);
@@ -49,6 +59,12 @@
     zen: false,
     editMode: false,
     streaming: false,
+    waitingFirstToken: false,
+    userScrolledUp: false,
+    streamQueue: [],
+    streamRafId: null,
+    streamDonePayload: null,
+    streamStopped: false,
     abortController: null,
     selectedBackend: "transformers",
     model: { loaded: false, model_label: "মডেল লোড করুন", backend: null, device: "" },
@@ -126,8 +142,10 @@
     emptyLoadModelBtn: document.getElementById("emptyLoadModelBtn"),
     emptyStarters: document.getElementById("emptyStarters"),
     readerCanvas: document.getElementById("readerCanvas"),
+    thinkingIndicator: document.getElementById("thinkingIndicator"),
     proseOutput: document.getElementById("proseOutput"),
     storyEditor: document.getElementById("storyEditor"),
+    scrollLiveBtn: document.getElementById("scrollLiveBtn"),
     continuationBar: document.getElementById("continuationBar"),
     continuationInput: document.getElementById("continuationInput"),
     continueBtn: document.getElementById("continueBtn"),
@@ -320,12 +338,83 @@
     });
   }
 
+  function syncProseDom(rawText, showCaret) {
+    const normalized = (rawText || "").replace(/\r\n/g, "\n");
+    const blocks = normalized ? normalized.split(/\n{2,}/) : [];
+    const container = el.proseOutput;
+
+    // Remove previous caret before updating text nodes
+    const oldCaret = container.querySelector(".stream-caret");
+    if (oldCaret) oldCaret.remove();
+
+    if (blocks.length === 0) {
+      container.innerHTML = "";
+      return;
+    }
+
+    // Remove extra trailing nodes if block count shrank
+    while (container.children.length > blocks.length) {
+      container.lastElementChild.remove();
+    }
+
+    blocks.forEach((rawBlock, idx) => {
+      let tag = "p";
+      let content = rawBlock;
+      if (rawBlock.startsWith("# ")) {
+        tag = "h1";
+        content = rawBlock.slice(2);
+      } else if (rawBlock.startsWith("## ")) {
+        tag = "h2";
+        content = rawBlock.slice(3);
+      }
+
+      let node = container.children[idx];
+      if (!node || node.tagName.toLowerCase() !== tag) {
+        const fresh = document.createElement(tag);
+        fresh.className = "prose-block-enter";
+        if (node) container.replaceChild(fresh, node);
+        else container.appendChild(fresh);
+        node = fresh;
+      }
+
+      // Only touch DOM when text changed so completed paragraphs stay rock-steady
+      if (node.dataset.raw !== content) {
+        node.dataset.raw = content;
+        node.innerHTML = escapeHtml(content).replace(/\n/g, "<br>");
+      }
+    });
+
+    if (showCaret && container.lastElementChild) {
+      const caret = document.createElement("span");
+      caret.className = "stream-caret";
+      caret.setAttribute("aria-hidden", "true");
+      container.lastElementChild.appendChild(caret);
+    }
+  }
+
+  function updateStats(text) {
+    const words = countBanglaWords(text);
+    const minutes = Math.max(words > 0 ? 1 : 0, Math.round(words / 170));
+    el.wordCountStat.textContent = `${toBn(words)} শব্দ`;
+    el.readTimeStat.textContent = `পাঠকাল ~${toBn(minutes)} মিনিট`;
+  }
+
+  function scrollManuscriptToBottom(smooth = false) {
+    if (state.userScrolledUp) return;
+    el.manuscriptScroll.scrollTo({
+      top: el.manuscriptScroll.scrollHeight,
+      behavior: smooth ? "smooth" : "auto",
+    });
+  }
+
   function updateStoryDisplay(text) {
     state.currentStory = text || "";
     const hasStory = state.currentStory.trim().length > 0;
+    const showReader = hasStory || state.streaming;
 
-    el.emptyState.classList.toggle("is-hidden", hasStory);
-    el.readerCanvas.classList.toggle("is-hidden", !hasStory);
+    el.emptyState.classList.toggle("is-hidden", showReader);
+    el.readerCanvas.classList.toggle("is-hidden", !showReader);
+    el.thinkingIndicator.classList.toggle("is-hidden", !state.waitingFirstToken);
     el.continuationBar.classList.toggle("is-hidden", !hasStory || state.streaming);
 
     el.editModeBtn.disabled = !hasStory || state.streaming;
@@ -336,26 +425,79 @@
     if (state.editMode) {
       el.storyEditor.value = state.currentStory;
     } else {
-      el.proseOutput.innerHTML = renderStoryHtml(state.currentStory);
+      syncProseDom(state.currentStory, state.streaming && !state.waitingFirstToken);
     }
 
-    const words = countBanglaWords(state.currentStory);
-    const minutes = Math.max(words > 0 ? 1 : 0, Math.round(words / 170));
-    el.wordCountStat.textContent = `${toBn(words)} শব্দ`;
-    el.readTimeStat.textContent = `পাঠকাল ~${toBn(minutes)} মিনিট`;
+    updateStats(state.currentStory);
   }
 
   function setStreamingState(active) {
     state.streaming = active;
+    if (!active) {
+      state.waitingFirstToken = false;
+      el.scrollLiveBtn.classList.add("is-hidden");
+    }
     el.generateBtn.classList.toggle("is-hidden", active);
     el.stopBtn.classList.toggle("is-hidden", !active);
     el.streamingBadge.classList.toggle("is-hidden", !active);
-    el.proseOutput.classList.toggle("is-streaming", active);
     el.continueBtn.disabled = active;
     if (active && state.editMode) {
       toggleEditMode(false);
     }
     updateStoryDisplay(state.currentStory);
+  }
+
+  function finishTypewriter(continueExisting) {
+    if (state.streamRafId) {
+      cancelAnimationFrame(state.streamRafId);
+      state.streamRafId = null;
+    }
+    const finalPayload = state.streamDonePayload;
+    state.streamQueue = [];
+    state.streamDonePayload = null;
+    state.abortController = null;
+    if (finalPayload && typeof finalPayload.text === "string" && !state.streamStopped) {
+      state.currentStory = finalPayload.text;
+    }
+    if (continueExisting && !state.streamStopped) {
+      el.continuationInput.value = "";
+    }
+    setStreamingState(false);
+  }
+
+  function startTypewriterLoop(continueExisting) {
+    if (state.streamRafId) return;
+    let lastFrame = 0;
+
+    function tick(now) {
+      // Smooth ~30fps-60fps adaptive Bangla grapheme drip (ChatGPT feel)
+      if (now - lastFrame >= 18) {
+        lastFrame = now;
+        const backlog = state.streamQueue.length;
+        if (backlog > 0) {
+          const step =
+            backlog > 120 ? Math.ceil(backlog / 8)
+            : backlog > 45 ? 4
+            : backlog > 18 ? 2
+            : 1;
+          const batch = state.streamQueue.splice(0, step).join("");
+          state.waitingFirstToken = false;
+          state.currentStory += batch;
+          updateStoryDisplay(state.currentStory);
+          scrollManuscriptToBottom(false);
+        } else if (state.streamDonePayload !== null) {
+          finishTypewriter(continueExisting);
+          return;
+        }
+      }
+      if (state.streaming) {
+        state.streamRafId = requestAnimationFrame(tick);
+      } else {
+        state.streamRafId = null;
+      }
+    }
+
+    state.streamRafId = requestAnimationFrame(tick);
   }
 
   function toggleEditMode(force) {
@@ -386,11 +528,19 @@
       toggleEditMode(false);
     }
 
-    const existing = continueExisting ? state.currentStory : "";
+    const existing = continueExisting ? state.currentStory.trim() : "";
     const direction = continueExisting ? el.continuationInput.value.trim() : "";
+
+    state.streamQueue = [];
+    state.streamDonePayload = null;
+    state.streamStopped = false;
+    state.userScrolledUp = false;
+    state.waitingFirstToken = true;
 
     if (!continueExisting) {
       state.currentStory = "";
+    } else if (existing) {
+      state.currentStory = `${existing}\n\n`;
     }
 
     const payload = {
@@ -412,6 +562,7 @@
     const controller = new AbortController();
     state.abortController = controller;
     setStreamingState(true);
+    startTypewriterLoop(continueExisting);
 
     try {
       const response = await fetch("/api/generate/stream", {
@@ -453,35 +604,44 @@
             const raw = line.slice(5).trim();
             if (!raw) continue;
             const parsed = JSON.parse(raw);
-            if (currentEvent === "token") {
-              updateStoryDisplay(parsed.text || "");
-              el.manuscriptScroll.scrollTop = el.manuscriptScroll.scrollHeight;
+            if (currentEvent === "delta" && parsed.delta) {
+              state.streamQueue.push(...splitGraphemes(parsed.delta));
+            } else if (currentEvent === "token" && parsed.text) {
+              // Backwards compatibility fallback
+              state.waitingFirstToken = false;
+              updateStoryDisplay(parsed.text);
+              scrollManuscriptToBottom(false);
             } else if (currentEvent === "done") {
-              updateStoryDisplay(parsed.text || state.currentStory);
-              if (continueExisting) el.continuationInput.value = "";
+              state.streamDonePayload = parsed;
             } else if (currentEvent === "error") {
               showToast(parsed.message || "গল্প তৈরিতে সমস্যা হয়েছে", true);
+              state.streamDonePayload = { text: state.currentStory, stopped: true };
             }
           }
         }
+      }
+
+      if (state.streamDonePayload === null) {
+        state.streamDonePayload = { text: state.currentStory, stopped: false };
       }
     } catch (err) {
       if (err.name !== "AbortError") {
         showToast(err.message || "স্ট্রিমিং সংযোগ বিচ্ছিন্ন হয়েছে", true);
       }
-    } finally {
-      state.abortController = null;
-      setStreamingState(false);
+      state.streamStopped = true;
+      finishTypewriter(continueExisting);
     }
   }
 
   async function stopGeneration() {
+    state.streamStopped = true;
     try {
       await fetch("/api/generate/stop", { method: "POST" });
     } catch (_) {}
     if (state.abortController) {
       state.abortController.abort();
     }
+    finishTypewriter(false);
     showToast("গল্প তৈরি থামানো হয়েছে");
   }
 
@@ -807,6 +967,20 @@
   el.fontDecBtn.addEventListener("click", () => applyProseSize(state.proseSize - 1));
   el.fontIncBtn.addEventListener("click", () => applyProseSize(state.proseSize + 1));
   el.editModeBtn.addEventListener("click", () => toggleEditMode());
+
+  // Smart ChatGPT-style auto-scroll detection
+  el.manuscriptScroll.addEventListener("scroll", () => {
+    const distFromBottom =
+      el.manuscriptScroll.scrollHeight - el.manuscriptScroll.scrollTop - el.manuscriptScroll.clientHeight;
+    state.userScrolledUp = distFromBottom > 72;
+    el.scrollLiveBtn.classList.toggle("is-hidden", !(state.streaming && state.userScrolledUp));
+  });
+
+  el.scrollLiveBtn.addEventListener("click", () => {
+    state.userScrolledUp = false;
+    el.scrollLiveBtn.classList.add("is-hidden");
+    scrollManuscriptToBottom(true);
+  });
   el.storyEditor.addEventListener("input", () => {
     state.currentStory = el.storyEditor.value;
     const words = countBanglaWords(state.currentStory);

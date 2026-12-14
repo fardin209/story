@@ -22,7 +22,7 @@ from story_ai.config import (
     SAMPLE_DATA_DIR,
 )
 from story_ai.dataset_utils import prepare_training_files
-from story_ai.formatting import StoryRequest, count_words, normalize_tags
+from story_ai.formatting import StoryRequest, clean_generated_text, count_words, normalize_tags
 from story_ai.generator import (
     BANGLA_STORY_STARTERS,
     BanglaStoryEngine,
@@ -202,27 +202,30 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
         queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
         def _producer() -> None:
-            last_text = payload.existing_story
+            prefix = f"{payload.existing_story.strip()}\n\n" if payload.existing_story.strip() else ""
+            chunks: list[str] = []
+            loop.call_soon_threadsafe(queue.put_nowait, ("start", {"continuing": bool(prefix)}))
             try:
-                for text in story_engine.generate_stream(
+                for delta in story_engine.generate_deltas(
                     req=req,
                     gen_cfg=gen_cfg,
                     existing_story=payload.existing_story,
                     continuation_direction=payload.continuation_direction,
                     stop_event=stop_event,
                 ):
-                    last_text = text
+                    chunks.append(delta)
                     loop.call_soon_threadsafe(
                         queue.put_nowait,
-                        ("token", {"text": text, "word_count": count_words(text)}),
+                        ("delta", {"delta": delta}),
                     )
+                final_text = clean_generated_text(prefix + "".join(chunks))
                 loop.call_soon_threadsafe(
                     queue.put_nowait,
                     (
                         "done",
                         {
-                            "text": last_text,
-                            "word_count": count_words(last_text),
+                            "text": final_text,
+                            "word_count": count_words(final_text),
                             "stopped": stop_event.is_set(),
                         },
                     ),
