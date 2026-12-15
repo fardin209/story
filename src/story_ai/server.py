@@ -68,6 +68,7 @@ class GeneratePayload(BaseModel):
     title: str = ""
     characters: str = ""
     setting: str = ""
+    output_script: str = Field(default="bangla", pattern="^(bangla|banglish)$")
     max_new_tokens: int = Field(default=1000, ge=64, le=4096)
     temperature: float = Field(default=0.82, ge=0.0, le=1.6)
     top_p: float = Field(default=0.92, ge=0.1, le=1.0)
@@ -128,14 +129,21 @@ class StartTrainPayload(BaseModel):
     adapter_name: str = "my-bangla-lora"
     base_model: str = "Qwen/Qwen2.5-0.5B-Instruct"
     prompt_format: str = Field(default="chat", pattern="^(chat|completion)$")
+    speed_mode: str = Field(default="turbo", pattern="^(turbo|balanced|deep)$")
+    category_filter: str = ""
     epochs: float = Field(default=3.0, ge=0.5, le=20.0)
-    max_seq_length: int = Field(default=768, ge=256, le=2048)
-    learning_rate: float = Field(default=2e-4, gt=1e-6, le=1e-2)
-    lora_r: int = Field(default=16, ge=4, le=64)
-    grad_accum: int = Field(default=8, ge=1, le=64)
+    max_seq_length: int = Field(default=512, ge=256, le=2048)
+    learning_rate: float = Field(default=3e-4, gt=1e-6, le=1e-2)
+    lora_r: int = Field(default=8, ge=4, le=64)
+    grad_accum: int = Field(default=2, ge=1, le=64)
     smoke_test: bool = False
     auto_prepare: bool = True
     seed: int = 42
+
+
+class StartQueuePayload(BaseModel):
+    auto_prepare: bool = True
+    jobs: list[StartTrainPayload] = Field(default_factory=list)
 
 
 def _has_real_files(directory: Path) -> bool:
@@ -260,6 +268,7 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
             title=payload.title,
             characters=payload.characters,
             setting=payload.setting,
+            output_script=payload.output_script,
         )
         gen_cfg = GenerationConfig(
             max_new_tokens=payload.max_new_tokens,
@@ -360,6 +369,7 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
             title=payload.title,
             characters=payload.characters,
             setting=payload.setting,
+            output_script=payload.output_script,
         )
         saved_path = save_story_markdown(req, payload.story)
         return {
@@ -511,6 +521,8 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
                 adapter_name=payload.adapter_name,
                 base_model=payload.base_model,
                 prompt_format=payload.prompt_format,
+                speed_mode=payload.speed_mode,
+                category_filter=payload.category_filter,
                 epochs=payload.epochs,
                 max_seq_length=payload.max_seq_length,
                 learning_rate=payload.learning_rate,
@@ -529,6 +541,79 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
             "model": story_engine.get_status(),
             "dataset_stats": load_dataset_stats(),
         }
+
+    @app.post("/api/train/queue/add")
+    async def add_to_train_queue(payload: StartTrainPayload) -> dict[str, Any]:
+        job_cfg = TrainJobConfig(
+            adapter_name=payload.adapter_name,
+            base_model=payload.base_model,
+            prompt_format=payload.prompt_format,
+            speed_mode=payload.speed_mode,
+            category_filter=payload.category_filter,
+            epochs=payload.epochs,
+            max_seq_length=payload.max_seq_length,
+            learning_rate=payload.learning_rate,
+            lora_r=payload.lora_r,
+            grad_accum=payload.grad_accum,
+            smoke_test=payload.smoke_test,
+            seed=payload.seed,
+        )
+        status = trainer_mgr.enqueue(job_cfg)
+        return {"ok": True, "train_status": status}
+
+    @app.post("/api/train/queue/start")
+    async def run_train_queue(payload: StartQueuePayload) -> dict[str, Any]:
+        if story_engine.backend is not None:
+            await asyncio.to_thread(story_engine.unload)
+
+        if payload.auto_prepare:
+            source = RAW_DATA_DIR if _has_real_files(RAW_DATA_DIR) else (SAMPLE_DATA_DIR / "stories_sample.jsonl")
+            try:
+                await asyncio.to_thread(
+                    prepare_training_files,
+                    input_path=source,
+                    output_dir=PROCESSED_DATA_DIR,
+                    min_words=40,
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"ডেটাসেট প্রস্তুতি ব্যর্থ: {exc}") from exc
+
+        extra_cfgs = [
+            TrainJobConfig(
+                adapter_name=j.adapter_name,
+                base_model=j.base_model,
+                prompt_format=j.prompt_format,
+                speed_mode=j.speed_mode,
+                category_filter=j.category_filter,
+                epochs=j.epochs,
+                max_seq_length=j.max_seq_length,
+                learning_rate=j.learning_rate,
+                lora_r=j.lora_r,
+                grad_accum=j.grad_accum,
+                smoke_test=j.smoke_test,
+                seed=j.seed,
+            )
+            for j in payload.jobs
+        ]
+        try:
+            status = trainer_mgr.start_queue(extra_jobs=extra_cfgs or None)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        return {
+            "ok": True,
+            "train_status": status,
+            "model": story_engine.get_status(),
+            "dataset_stats": load_dataset_stats(),
+        }
+
+    @app.delete("/api/train/queue/{job_id}")
+    async def delete_queue_item(job_id: str) -> dict[str, Any]:
+        return {"ok": True, "train_status": trainer_mgr.remove_from_queue(job_id)}
+
+    @app.post("/api/train/queue/clear")
+    async def clear_train_queue() -> dict[str, Any]:
+        return {"ok": True, "train_status": trainer_mgr.clear_queue()}
 
     @app.post("/api/train/stop")
     async def stop_training() -> dict[str, Any]:
@@ -593,16 +678,15 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
 
     @app.post("/api/ingest/audio")
     async def start_audio_ingest(
-        file: UploadFile = File(...),
+        files: list[UploadFile] = File(...),
         whisper_model: str = Form("small"),
     ) -> dict[str, Any]:
         if story_engine.backend is not None:
             await asyncio.to_thread(story_engine.unload)
-        audio_bytes = await file.read()
+        loaded_files = [(f.filename or "audio.mp3", await f.read()) for f in files]
         try:
-            status = ingest_mgr.start_audio_file(
-                audio_bytes=audio_bytes,
-                filename=file.filename or "audio.mp3",
+            status = ingest_mgr.start_audio_files(
+                files=loaded_files,
                 whisper_model=whisper_model,
             )
         except Exception as exc:

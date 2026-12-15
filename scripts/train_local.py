@@ -96,6 +96,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--grad-accum", type=int, default=None, help="Gradient accumulation steps.")
     parser.add_argument("--use-4bit", action="store_true", help="Enable 4-bit QLoRA (requires bitsandbytes).")
     parser.add_argument(
+        "--speed-mode",
+        type=str,
+        default="turbo",
+        choices=["turbo", "balanced", "deep"],
+        help="Training speed preset: 'turbo' (fastest on GTX 1650), 'balanced', or 'deep' (all 7 layers).",
+    )
+    parser.add_argument("--batch-size", type=int, default=None, help="Per-device train batch size override.")
+    parser.add_argument(
+        "--category-filter",
+        type=str,
+        default="",
+        help="Optional Bangla category name to train a specialist model on only that category.",
+    )
+    parser.add_argument(
         "--smoke-test",
         action="store_true",
         help="Run a fast 5-step training sanity check to verify GPU/pipeline before full training.",
@@ -104,22 +118,64 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+SPEED_PRESETS: dict[str, dict[str, Any]] = {
+    "turbo": {
+        "max_seq_length": 512,
+        "batch_size": 2,
+        "grad_accum": 2,
+        "lora_r": 8,
+        "lora_alpha": 16,
+        "target_modules": ["q_proj", "v_proj"],
+        "gradient_checkpointing": False,
+        "learning_rate": 3e-4,
+    },
+    "balanced": {
+        "max_seq_length": 512,
+        "batch_size": 2,
+        "grad_accum": 4,
+        "lora_r": 16,
+        "lora_alpha": 32,
+        "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj"],
+        "gradient_checkpointing": True,
+        "learning_rate": 2e-4,
+    },
+    "deep": {
+        "max_seq_length": 768,
+        "batch_size": 1,
+        "grad_accum": 8,
+        "lora_r": 16,
+        "lora_alpha": 32,
+        "target_modules": ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+        "gradient_checkpointing": True,
+        "learning_rate": 2e-4,
+    },
+}
+
+
 def build_config(args: argparse.Namespace) -> TrainingConfig:
     profile = HARDWARE_PROFILES[args.profile]
+    speed = SPEED_PRESETS[args.speed_mode]
+    lora_r = args.lora_r or speed["lora_r"]
+    max_seq_len = args.max_seq_length or speed["max_seq_length"]
+    # Automatically keep checkpointing on if user picks a long sequence length on 4 GB VRAM
+    grad_ckpt = speed["gradient_checkpointing"] or (max_seq_len >= 640)
+
     cfg = TrainingConfig(
         base_model=args.base_model or profile["base_model"],
         prompt_format=args.prompt_format or profile["prompt_format"],
         train_file=str(args.train_file),
         val_file=str(args.val_file),
         output_dir=str(args.output_dir),
-        max_seq_length=args.max_seq_length or profile["max_seq_length"],
-        per_device_train_batch_size=profile["per_device_train_batch_size"],
-        gradient_accumulation_steps=args.grad_accum or profile["gradient_accumulation_steps"],
+        max_seq_length=max_seq_len,
+        per_device_train_batch_size=args.batch_size or speed["batch_size"],
+        gradient_accumulation_steps=args.grad_accum or speed["grad_accum"],
         num_train_epochs=args.epochs,
         max_steps=5 if args.smoke_test else args.max_steps,
-        learning_rate=args.lr,
-        lora_r=args.lora_r or profile["lora_r"],
-        lora_alpha=(args.lora_r * 2) if args.lora_r else profile["lora_alpha"],
+        learning_rate=args.lr if args.lr != 2e-4 else speed["learning_rate"],
+        lora_r=lora_r,
+        lora_alpha=lora_r * 2,
+        lora_target_modules=list(speed["target_modules"]),
+        gradient_checkpointing=grad_ckpt,
         use_4bit=args.use_4bit or profile.get("use_4bit", False),
         seed=args.seed,
         logging_steps=1,
@@ -158,6 +214,17 @@ def main() -> int:
 
     train_rows = _load_jsonl(Path(cfg.train_file))
     val_rows = _load_jsonl(Path(cfg.val_file)) if Path(cfg.val_file).exists() else []
+    cat_filter = (args.category_filter or "").strip()
+    if cat_filter:
+        filtered_train = [r for r in train_rows if r.get("metadata", {}).get("category") == cat_filter]
+        filtered_val = [r for r in val_rows if r.get("metadata", {}).get("category") == cat_filter]
+        if not filtered_train:
+            print(f"[ERROR] No training stories found for category '{cat_filter}'.", flush=True)
+            return 1
+        train_rows = filtered_train
+        val_rows = filtered_val
+        print(f"[INFO] Category specialist mode: '{cat_filter}' ({len(train_rows)} train / {len(val_rows)} val)", flush=True)
+
     if not train_rows:
         print("[ERROR] train.jsonl is empty. Run prepare_dataset.py with valid Bangla stories.")
         return 1
@@ -175,8 +242,9 @@ def main() -> int:
     else:
         print("Device        : CPU (CUDA not detected in PyTorch — training will be slow)")
         print("Precision     : fp32")
-    print(f"Base model    : {cfg.base_model}")
-    print(f"Prompt format : {cfg.prompt_format}")
+    print(f"Base model    : {cfg.base_model}", flush=True)
+    print(f"Speed mode    : {args.speed_mode} (batch={cfg.per_device_train_batch_size}, grad_accum={cfg.gradient_accumulation_steps}, lora_r={cfg.lora_r}, ckpt={cfg.gradient_checkpointing})", flush=True)
+    print(f"Prompt format : {cfg.prompt_format}", flush=True)
     print(f"Train / Val   : {len(train_rows)} / {len(val_rows)} Bangla stories", flush=True)
     print(f"Max seq len   : {cfg.max_seq_length} tokens", flush=True)
     print(f"Output dir    : {cfg.output_dir}\n", flush=True)
@@ -199,15 +267,22 @@ def main() -> int:
 
         def _encode_row(self, row: dict[str, Any]) -> dict[str, list[int]] | None:
             if cfg.prompt_format == "chat" and hasattr(tokenizer, "apply_chat_template") and tokenizer.chat_template:
-                messages = row["messages"]
-                prompt_messages = messages[:-1]
+                messages = [dict(m) for m in row["messages"]]
                 prompt_text = apply_chat_template_safe(
-                    tokenizer, prompt_messages, add_generation_prompt=True
+                    tokenizer, messages[:-1], add_generation_prompt=True
                 )
+                prompt_ids = tokenizer(prompt_text, add_special_tokens=False)["input_ids"]
+                # If the full Bangla system prompt crowds out story tokens, use a compact system prompt
+                if len(prompt_ids) > max(64, cfg.max_seq_length - 128) and messages and messages[0].get("role") == "system":
+                    messages[0]["content"] = "তুমি একজন দক্ষ বাংলা গল্প লেখক।"
+                    prompt_text = apply_chat_template_safe(
+                        tokenizer, messages[:-1], add_generation_prompt=True
+                    )
+                    prompt_ids = tokenizer(prompt_text, add_special_tokens=False)["input_ids"]
+
                 full_text = apply_chat_template_safe(
                     tokenizer, messages, add_generation_prompt=False
                 )
-                prompt_ids = tokenizer(prompt_text, add_special_tokens=False)["input_ids"]
                 full_ids = tokenizer(
                     full_text,
                     add_special_tokens=False,
@@ -347,6 +422,8 @@ def main() -> int:
     warmup_key = "warmup_ratio" if "warmup_ratio" in ta_sig else "warmup_steps"
     has_val = val_dataset is not None and len(val_dataset) > 0
 
+    # Avoid mid-run eval & intermediate checkpoint disk overhead in turbo/balanced for maximum speed
+    fast_io = args.speed_mode in ("turbo", "balanced")
     training_kwargs: dict[str, Any] = {
         "output_dir": cfg.output_dir,
         "per_device_train_batch_size": cfg.per_device_train_batch_size,
@@ -355,21 +432,25 @@ def main() -> int:
         "num_train_epochs": cfg.num_train_epochs,
         "max_steps": cfg.max_steps,
         "learning_rate": cfg.learning_rate,
-        warmup_key: cfg.warmup_ratio if warmup_key == "warmup_ratio" else max(1, int(cfg.warmup_ratio * 20)),
+        warmup_key: cfg.warmup_ratio if warmup_key == "warmup_ratio" else max(1, int(cfg.warmup_ratio * 10)),
         "weight_decay": cfg.weight_decay,
         "lr_scheduler_type": cfg.lr_scheduler_type,
+        "optim": "adamw_torch_fused" if use_cuda else "adamw_torch",
         "fp16": use_fp16,
         "bf16": use_bf16,
         "logging_steps": cfg.logging_steps,
+        "save_strategy": "no" if fast_io else "steps",
         "save_steps": cfg.save_steps,
         "save_total_limit": 2,
-        eval_key: "steps" if has_val else "no",
-        "eval_steps": cfg.eval_steps if has_val else None,
+        eval_key: "no" if (fast_io or not has_val) else "steps",
+        "eval_steps": cfg.eval_steps if (has_val and not fast_io) else None,
         "seed": cfg.seed,
         "report_to": "none",
         "dataloader_pin_memory": use_cuda,
         "remove_unused_columns": False,
     }
+    if "group_by_length" in ta_sig:
+        training_kwargs["group_by_length"] = True
     if cfg.gradient_checkpointing:
         ckpt_key = "activation_checkpointing" if "activation_checkpointing" in ta_sig else "gradient_checkpointing"
         ckpt_kw_key = (

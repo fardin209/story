@@ -299,33 +299,160 @@ class MediaIngestManager:
             self._percent = max(0, min(100, pct))
             self._message = msg
 
-    def start_youtube(self, url: str, mode: str = "audio_whisper", whisper_model: str = "small") -> dict[str, Any]:
-        if not is_valid_youtube_url(url):
-            raise ValueError("সঠিক YouTube লিংক দিন (যেমন: https://www.youtube.com/watch?v=...)।")
+    def start_youtube(
+        self,
+        url: str,
+        mode: str = "audio_whisper",
+        whisper_model: str = "small",
+    ) -> dict[str, Any]:
+        raw_lines = [line.strip() for line in (url or "").splitlines() if line.strip()]
+        urls = [u for u in raw_lines if is_valid_youtube_url(u)]
+        if not urls:
+            raise ValueError("সঠিক YouTube লিংক দিন (একাধিক লিংক প্রতি লাইনে একটি করে দিতে পারেন)।")
 
         with self._lock:
             if self._status == "running":
                 raise RuntimeError("ইতিমধ্যেই একটি ইউটিউব/অডিও প্রসেসিং চলছে — শেষ হওয়া পর্যন্ত অপেক্ষা করুন।")
             self._status = "running"
             self._percent = 5
-            self._message = "ইউটিউব লিংক যাচাই হচ্ছে..."
+            self._message = (
+                f"{len(urls)}টি YouTube ভিডিও প্রসেস হচ্ছে..."
+                if len(urls) > 1
+                else "ইউটিউব লিংক যাচাই হচ্ছে..."
+            )
             self._result = None
             self._error = ""
             self._started_at = time.time()
 
         def _worker() -> None:
             try:
-                res = extract_story_from_youtube(
-                    url=url,
-                    mode=mode,
-                    whisper_model=whisper_model,
-                    on_progress=self._set_progress,
-                )
+                all_texts: list[str] = []
+                first_title = ""
+                total_words = 0
+                total_duration = 0
+                errors: list[str] = []
+
+                for idx, item_url in enumerate(urls, start=1):
+                    base_pct = int(((idx - 1) / len(urls)) * 100)
+                    span = max(1, int(100 / len(urls)))
+
+                    def _scaled_progress(p: int, m: str, b: int = base_pct, s: int = span, i: int = idx) -> None:
+                        prefix = f"[{i}/{len(urls)}] " if len(urls) > 1 else ""
+                        self._set_progress(min(99, b + int((p / 100.0) * s)), f"{prefix}{m}")
+
+                    try:
+                        res = extract_story_from_youtube(
+                            url=item_url,
+                            mode=mode,
+                            whisper_model=whisper_model,
+                            on_progress=_scaled_progress,
+                        )
+                        if not first_title:
+                            first_title = res.get("title", "")
+                        all_texts.append(res["text"])
+                        total_words += int(res.get("word_count", 0))
+                        total_duration += int(res.get("duration_seconds", 0))
+                    except Exception as exc:
+                        if len(urls) == 1:
+                            raise
+                        errors.append(f"লিংক {idx}: {exc}")
+
+                if not all_texts:
+                    raise RuntimeError(errors[0] if errors else "কোনো YouTube ভিডিও থেকে গল্প আনা যায়নি।")
+
+                combined = "\n\n===\n\n".join(all_texts)
+                final_res = {
+                    "title": first_title if len(all_texts) == 1 else "",
+                    "text": combined,
+                    "word_count": total_words,
+                    "duration_seconds": total_duration,
+                    "count": len(all_texts),
+                    "errors": errors,
+                }
                 with self._lock:
                     self._status = "completed"
                     self._percent = 100
-                    self._result = res
-                    self._message = f"সম্পন্ন! মোট {res['word_count']} বাংলা শব্দ পাওয়া গেছে — নিচে রিভিউ করে সেভ করুন।"
+                    self._result = final_res
+                    self._message = (
+                        f"সম্পন্ন! {len(all_texts)}টি ভিডিও থেকে মোট {total_words} বাংলা শব্দ পাওয়া গেছে — নিচে দেখে সেভ করুন।"
+                    )
+            except Exception as exc:
+                with self._lock:
+                    self._status = "failed"
+                    self._error = str(exc)
+                    self._message = f"ত্রুটি: {exc}"
+
+        Thread(target=_worker, daemon=True).start()
+        return self.get_status()
+
+    def start_audio_files(
+        self,
+        files: list[tuple[str, bytes]],
+        whisper_model: str = "small",
+    ) -> dict[str, Any]:
+        valid_files: list[tuple[str, bytes, str]] = []
+        for fname, content in files:
+            suffix = Path(fname or "audio.mp3").suffix.lower()
+            if suffix not in ALLOWED_AUDIO_EXTENSIONS:
+                raise ValueError(
+                    f"অসমর্থিত অডিও ফরম্যাট ({suffix})। .mp3, .m4a, .wav, .ogg বা .webm ফাইল দিন।"
+                )
+            if content:
+                valid_files.append((fname, content, suffix))
+        if not valid_files:
+            raise ValueError("অন্তত একটি বৈধ অডিও ফাইল নির্বাচন করুন।")
+
+        with self._lock:
+            if self._status == "running":
+                raise RuntimeError("ইতিমধ্যেই একটি অডিও প্রসেসিং চলছে — শেষ হওয়া পর্যন্ত অপেক্ষা করুন।")
+            self._status = "running"
+            self._percent = 8
+            self._message = f"{len(valid_files)}টি অডিও ফাইল প্রস্তুত হচ্ছে..."
+            self._result = None
+            self._error = ""
+            self._started_at = time.time()
+
+        def _worker() -> None:
+            try:
+                all_texts: list[str] = []
+                total_words = 0
+                first_title = ""
+                with tempfile.TemporaryDirectory(prefix="kothamahal_audio_") as tmp_dir:
+                    for idx, (fname, content, suffix) in enumerate(valid_files, start=1):
+                        base_pct = int(((idx - 1) / len(valid_files)) * 100)
+                        span = max(1, int(100 / len(valid_files)))
+
+                        def _scaled(p: int, m: str, b: int = base_pct, s: int = span, i: int = idx) -> None:
+                            prefix = f"[{i}/{len(valid_files)}] " if len(valid_files) > 1 else ""
+                            self._set_progress(min(99, b + int((p / 100.0) * s)), f"{prefix}{m}")
+
+                        temp_audio = Path(tmp_dir) / f"upload_{idx}{suffix}"
+                        temp_audio.write_bytes(content)
+                        res = transcribe_audio_with_whisper(
+                            audio_path=temp_audio,
+                            model_size=whisper_model,
+                            language="bn",
+                            on_progress=_scaled,
+                        )
+                        if not first_title:
+                            first_title = normalize_bangla_unicode(
+                                Path(fname).stem.replace("_", " ").replace("-", " ")
+                            ).strip()
+                        all_texts.append(res["text"])
+                        total_words += int(res["word_count"])
+
+                combined = "\n\n===\n\n".join(all_texts)
+                final_res = {
+                    "title": first_title if len(all_texts) == 1 else "",
+                    "text": combined,
+                    "word_count": total_words,
+                    "count": len(all_texts),
+                }
+                with self._lock:
+                    self._status = "completed"
+                    self._percent = 100
+                    self._result = final_res
+                    self._message = f"সম্পন্ন! {len(all_texts)}টি অডিও ফাইল থেকে {total_words} বাংলা শব্দ পাওয়া গেছে।"
             except Exception as exc:
                 with self._lock:
                     self._status = "failed"
@@ -341,49 +468,4 @@ class MediaIngestManager:
         filename: str,
         whisper_model: str = "small",
     ) -> dict[str, Any]:
-        suffix = Path(filename or "audio.mp3").suffix.lower()
-        if suffix not in ALLOWED_AUDIO_EXTENSIONS:
-            raise ValueError(
-                f"অসমর্থিত অডিও ফরম্যাট ({suffix})। .mp3, .m4a, .wav, .ogg বা .webm ফাইল দিন।"
-            )
-        if not audio_bytes:
-            raise ValueError("অডিও ফাইলটি ফাঁকা।")
-
-        with self._lock:
-            if self._status == "running":
-                raise RuntimeError("ইতিমধ্যেই একটি অডিও প্রসেসিং চলছে — শেষ হওয়া পর্যন্ত অপেক্ষা করুন।")
-            self._status = "running"
-            self._percent = 10
-            self._message = "অডিও ফাইল প্রস্তুত করা হচ্ছে..."
-            self._result = None
-            self._error = ""
-            self._started_at = time.time()
-
-        clean_title = normalize_bangla_unicode(Path(filename).stem.replace("_", " ").replace("-", " ")).strip()
-
-        def _worker() -> None:
-            try:
-                with tempfile.TemporaryDirectory(prefix="kothamahal_audio_") as tmp_dir:
-                    temp_audio = Path(tmp_dir) / f"upload{suffix}"
-                    temp_audio.write_bytes(audio_bytes)
-                    res = transcribe_audio_with_whisper(
-                        audio_path=temp_audio,
-                        model_size=whisper_model,
-                        language="bn",
-                        on_progress=self._set_progress,
-                    )
-                res["title"] = clean_title
-                res["source_mode"] = f"audio-whisper-{res['whisper_model']} ({res['device']})"
-                with self._lock:
-                    self._status = "completed"
-                    self._percent = 100
-                    self._result = res
-                    self._message = f"সম্পন্ন! অডিও থেকে {res['word_count']} বাংলা শব্দ পাওয়া গেছে।"
-            except Exception as exc:
-                with self._lock:
-                    self._status = "failed"
-                    self._error = str(exc)
-                    self._message = f"ত্রুটি: {exc}"
-
-        Thread(target=_worker, daemon=True).start()
-        return self.get_status()
+        return self.start_audio_files([(filename, audio_bytes)], whisper_model=whisper_model)
