@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -37,6 +37,10 @@
           </button>
           <button class="nav-tab" data-view="dataset" role="tab" aria-selected="false" type="button">
             ডেটাসেট
+          </button>
+          <button class="nav-tab" data-view="train" role="tab" aria-selected="false" type="button">
+            ট্রেইনিং
+            <span class="pulse-dot is-hidden" id="trainNavDot" aria-hidden="true"></span>
           </button>
         </nav>
       </div>
@@ -515,6 +519,179 @@
         </section>
       </div>
     </main>
+
+    <!-- ==================== VIEW 4: TRAIN STUDIO ==================== -->
+    <main class="view" id="view-train">
+      <div class="dataset-container">
+        <div class="dataset-top">
+          <div>
+            <h1 class="page-heading">মডেল ট্রেইনিং স্টুডিও</h1>
+            <p class="page-desc" id="trainHeaderDesc">
+              আপনার নিজের বাংলা ডেটাসেট দিয়ে এখানে থেকেই লোরা (LoRA) ট্রেইন করুন — ট্রেইন শুরুর আগে GPU মেমোরি স্বয়ংক্রিয়ভাবে খালি হবে।
+            </p>
+          </div>
+          <div class="train-top-actions">
+            <a class="toolbar-btn" href="/api/dataset/download/train" download="train.jsonl">train.jsonl (Colab)</a>
+            <a class="toolbar-btn" href="/api/dataset/download/val" download="val.jsonl">val.jsonl (Colab)</a>
+          </div>
+        </div>
+
+        <div class="train-grid">
+          <!-- Left: Custom Training Form -->
+          <section class="panel-block">
+            <h2 class="panel-title">ট্রেইনিং সেটিংস</h2>
+
+            <div class="train-form">
+              <div class="field-group">
+                <label class="field-label" for="trainAdapterName">অ্যাডাপ্টারের নাম (outputs/ ফোল্ডারে সেভ হবে)</label>
+                <input
+                  type="text"
+                  id="trainAdapterName"
+                  class="input-control"
+                  value="my-bangla-v1"
+                  placeholder="যেমন: my-bangla-v1"
+                />
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="trainBaseModel">Base Model (HuggingFace ID)</label>
+                <input
+                  type="text"
+                  id="trainBaseModel"
+                  class="input-control"
+                  value="Qwen/Qwen2.5-0.5B"
+                />
+                <div class="preset-pills">
+                  <button class="preset-chip train-preset-chip" data-model="Qwen/Qwen2.5-0.5B" data-format="completion" type="button">Qwen2.5 0.5B Base (নিজের স্টাইল)</button>
+                  <button class="preset-chip train-preset-chip" data-model="Qwen/Qwen2.5-0.5B-Instruct" data-format="chat" type="button">Qwen2.5 0.5B Instruct (ক্যাশড)</button>
+                  <button class="preset-chip train-preset-chip" data-model="Qwen/Qwen3-0.6B" data-format="chat" type="button">Qwen3 0.6B</button>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="trainPromptFormat">Prompt Format</label>
+                <select id="trainPromptFormat" class="input-control">
+                  <option value="completion" selected>Completion — Base মডেলের জন্য (নিজের লেখার ধরণ শেখাতে সেরা)</option>
+                  <option value="chat">Chat — Instruct মডেলের জন্য</option>
+                </select>
+              </div>
+
+              <div class="train-hp-grid">
+                <div class="field-group">
+                  <label class="field-label" for="trainEpochs">Epochs</label>
+                  <input type="number" id="trainEpochs" class="input-control" value="3" min="1" max="20" step="1" />
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="trainSeqLen">Max Tokens</label>
+                  <select id="trainSeqLen" class="input-control">
+                    <option value="512">512 (সবচেয়ে কম VRAM)</option>
+                    <option value="768" selected>768 (GTX 1650 প্রস্তাবিত)</option>
+                    <option value="1024">1024 (লম্বা গল্প)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="trainLoraR">LoRA Rank (r)</label>
+                  <select id="trainLoraR" class="input-control">
+                    <option value="8">8 (হালকা)</option>
+                    <option value="16" selected>16 (সুষম)</option>
+                    <option value="32">32 (গভীর শেখা)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="trainLr">Learning Rate</label>
+                  <select id="trainLr" class="input-control">
+                    <option value="0.0001">1e-4 (ধীর ও স্থির)</option>
+                    <option value="0.0002" selected>2e-4 (প্রস্তাবিত)</option>
+                    <option value="0.0003">3e-4 (দ্রুত)</option>
+                    <option value="0.0005">5e-4 (শক্তিশালী)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="trainGradAccum">Grad Accum</label>
+                  <select id="trainGradAccum" class="input-control">
+                    <option value="4">4</option>
+                    <option value="8" selected>8 (GTX 1650 প্রস্তাবিত)</option>
+                    <option value="16">16</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="trainSeed">Seed</label>
+                  <input type="number" id="trainSeed" class="input-control" value="42" />
+                </div>
+              </div>
+
+              <div class="train-checks">
+                <label class="checkbox-label">
+                  <input type="checkbox" id="trainAutoPrepareChk" checked />
+                  <span>ট্রেইনিং শুরুর আগে data/raw/ থেকে ডেটাসেট আপডেট করো</span>
+                </label>
+                <label class="checkbox-label">
+                  <input type="checkbox" id="trainSmokeTestChk" />
+                  <span>দ্রুত ৫-ধাপের টেস্ট রান (Smoke Test — সেটিংস যাচাই করতে)</span>
+                </label>
+              </div>
+
+              <div class="train-btn-row">
+                <button class="btn-primary" id="startTrainBtn" type="button">ট্রেইনিং শুরু করুন</button>
+                <button class="btn-danger is-hidden" id="stopTrainBtn" type="button">ট্রেইনিং থামান</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right: Live Training Monitor -->
+          <section class="panel-block train-monitor">
+            <div class="field-header" style="margin-bottom: 12px;">
+              <h2 class="panel-title" style="margin: 0;">লাইভ অগ্রগতি ও লগ</h2>
+              <span class="train-status-badge" id="trainStatusBadge">প্রস্তুত</span>
+            </div>
+
+            <p class="panel-note" id="trainStatusMessage">ট্রেইনিংয়ের জন্য প্রস্তুত</p>
+
+            <div class="progress-wrap">
+              <div class="progress-track">
+                <div class="progress-fill" id="trainProgressFill" style="width: 0%;"></div>
+              </div>
+              <span class="progress-pct" id="trainProgressPct">০%</span>
+            </div>
+
+            <div class="train-metrics-mini">
+              <div class="mini-stat">
+                <span>ধাপ (Step)</span>
+                <strong id="trainStepVal">০ / ০</strong>
+              </div>
+              <div class="mini-stat">
+                <span>Train Loss</span>
+                <strong id="trainLossVal">—</strong>
+              </div>
+              <div class="mini-stat">
+                <span>Eval Loss</span>
+                <strong id="trainEvalLossVal">—</strong>
+              </div>
+              <div class="mini-stat">
+                <span>সময়</span>
+                <strong id="trainElapsedVal">০ সে.</strong>
+              </div>
+            </div>
+
+            <div class="train-ready-callout is-hidden" id="trainReadyCallout">
+              <span>নতুন মডেল তৈরি হয়েছে! এখনই স্টুডিওতে লোড করে গল্প লিখুন।</span>
+              <button class="btn-primary btn-sm" id="loadFinishedAdapterBtn" type="button">এই মডেল লোড করুন</button>
+            </div>
+
+            <pre class="train-console" id="trainLogConsole">ট্রেইনিং শুরু করলে এখানে লাইভ লগ দেখাবে...</pre>
+          </section>
+        </div>
+
+        <!-- Trained Adapters Registry -->
+        <section class="panel-block" style="margin-top: 18px;">
+          <div class="field-header" style="margin-bottom: 14px;">
+            <h2 class="panel-title" style="margin: 0;">আপনার ট্রেইন করা মডেলসমূহ (outputs/)</h2>
+            <button class="text-action" id="refreshAdaptersBtn" type="button">রিফ্রেশ</button>
+          </div>
+          <div class="adapter-cards" id="trainedAdaptersList"></div>
+        </section>
+      </div>
+    </main>
   </div>
 
   <!-- ==================== SLIDE-OVER MODEL DRAWER ==================== -->
@@ -637,6 +814,6 @@
   <!-- Toast Stack -->
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=6"></script>
+  <script src="/static/app.js?v=7"></script>
 </body>
 </html>

@@ -94,6 +94,9 @@
     selectedStoryFilename: null,
     selectedStoryData: null,
     datasetStats: null,
+    trainStatus: null,
+    trainedAdapters: [],
+    trainPollTimer: null,
   };
 
   const el = {
@@ -102,7 +105,9 @@
       studio: document.getElementById("view-studio"),
       library: document.getElementById("view-library"),
       dataset: document.getElementById("view-dataset"),
+      train: document.getElementById("view-train"),
     },
+    trainNavDot: document.getElementById("trainNavDot"),
     brandBtn: document.getElementById("brandBtn"),
     libraryCountBadge: document.getElementById("libraryCountBadge"),
     themeToggleBtn: document.getElementById("themeToggleBtn"),
@@ -204,6 +209,34 @@
     dsEditorWordCount: document.getElementById("dsEditorWordCount"),
     dsAutoPrepareChk: document.getElementById("dsAutoPrepareChk"),
     addDatasetStoryBtn: document.getElementById("addDatasetStoryBtn"),
+
+    // Train Studio
+    trainAdapterName: document.getElementById("trainAdapterName"),
+    trainBaseModel: document.getElementById("trainBaseModel"),
+    trainPromptFormat: document.getElementById("trainPromptFormat"),
+    trainEpochs: document.getElementById("trainEpochs"),
+    trainSeqLen: document.getElementById("trainSeqLen"),
+    trainLoraR: document.getElementById("trainLoraR"),
+    trainLr: document.getElementById("trainLr"),
+    trainGradAccum: document.getElementById("trainGradAccum"),
+    trainSeed: document.getElementById("trainSeed"),
+    trainAutoPrepareChk: document.getElementById("trainAutoPrepareChk"),
+    trainSmokeTestChk: document.getElementById("trainSmokeTestChk"),
+    startTrainBtn: document.getElementById("startTrainBtn"),
+    stopTrainBtn: document.getElementById("stopTrainBtn"),
+    trainStatusBadge: document.getElementById("trainStatusBadge"),
+    trainStatusMessage: document.getElementById("trainStatusMessage"),
+    trainProgressFill: document.getElementById("trainProgressFill"),
+    trainProgressPct: document.getElementById("trainProgressPct"),
+    trainStepVal: document.getElementById("trainStepVal"),
+    trainLossVal: document.getElementById("trainLossVal"),
+    trainEvalLossVal: document.getElementById("trainEvalLossVal"),
+    trainElapsedVal: document.getElementById("trainElapsedVal"),
+    trainReadyCallout: document.getElementById("trainReadyCallout"),
+    loadFinishedAdapterBtn: document.getElementById("loadFinishedAdapterBtn"),
+    trainLogConsole: document.getElementById("trainLogConsole"),
+    trainedAdaptersList: document.getElementById("trainedAdaptersList"),
+    refreshAdaptersBtn: document.getElementById("refreshAdaptersBtn"),
 
     // Drawer
     modelDrawerBackdrop: document.getElementById("modelDrawerBackdrop"),
@@ -863,11 +896,13 @@
     if (adapters.includes(prevAdapter)) el.adapterSelect.value = prevAdapter;
     else if (adapters.length > 0 && !prevAdapter) el.adapterSelect.value = adapters[0];
 
-    el.ggufSelect.innerHTML = ggufs.length
-      ? ggufs
-          .map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p.split(/[\\/]/).pop())}</option>`)
-          .join("")
-      : `<option value="">models/ ফোল্ডারে কোনো .gguf ফাইল নেই</option>`;
+      if (Array.isArray(ggufs)) {
+        el.ggufSelect.innerHTML = ggufs.length
+          ? ggufs
+              .map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p.split(/[\\/]/).pop())}</option>`)
+              .join("")
+          : `<option value="">models/ ফোল্ডারে কোনো .gguf ফাইল নেই</option>`;
+      }
   }
 
   async function loadSelectedModel() {
@@ -1020,6 +1055,147 @@
     }
   }
 
+  /* ==================== TRAIN STUDIO ==================== */
+  function formatDurationBn(seconds) {
+    const s = Math.max(0, Number(seconds) || 0);
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    if (mins === 0) return `${toBn(rem)} সে.`;
+    return `${toBn(mins)} মি. ${toBn(rem)} সে.`;
+  }
+
+  const TRAIN_STATUS_LABELS = {
+    idle: "প্রস্তুত",
+    running: "ট্রেইনিং চলছে",
+    completed: "সম্পন্ন",
+    failed: "ত্রুটি",
+    stopped: "বন্ধ করা হয়েছে",
+  };
+
+  function renderTrainStatus() {
+    const t = state.trainStatus || { status: "idle", message: "ট্রেইনিংয়ের জন্য প্রস্তুত", logs: [] };
+    const isRunning = t.status === "running";
+
+    el.trainNavDot.classList.toggle("is-hidden", !isRunning);
+    el.startTrainBtn.classList.toggle("is-hidden", isRunning);
+    el.stopTrainBtn.classList.toggle("is-hidden", !isRunning);
+
+    el.trainStatusBadge.textContent = TRAIN_STATUS_LABELS[t.status] || t.status;
+    el.trainStatusBadge.className = "train-status-badge";
+    if (t.status === "running") el.trainStatusBadge.classList.add("is-running");
+    if (t.status === "completed") el.trainStatusBadge.classList.add("is-completed");
+    if (t.status === "failed") el.trainStatusBadge.classList.add("is-failed");
+
+    el.trainStatusMessage.textContent = t.message || "";
+    const pct = Number(t.percent || 0);
+    el.trainProgressFill.style.width = `${pct}%`;
+    el.trainProgressPct.textContent = `${toBn(pct)}%`;
+
+    el.trainStepVal.textContent = `${toBn(t.step || 0)} / ${toBn(t.total_steps || 0)}`;
+    el.trainLossVal.textContent = t.loss !== null && t.loss !== undefined ? String(t.loss) : "—";
+    el.trainEvalLossVal.textContent = t.eval_loss !== null && t.eval_loss !== undefined ? String(t.eval_loss) : "—";
+    el.trainElapsedVal.textContent = formatDurationBn(t.elapsed_seconds || 0);
+
+    el.trainReadyCallout.classList.toggle("is-hidden", t.status !== "completed" || !t.output_dir);
+
+    if (t.logs && t.logs.length > 0) {
+      el.trainLogConsole.textContent = t.logs.join("\n");
+      el.trainLogConsole.scrollTop = el.trainLogConsole.scrollHeight;
+    }
+
+    if (isRunning) {
+      startTrainPolling();
+    } else {
+      stopTrainPolling();
+    }
+  }
+
+  function renderTrainedAdapters() {
+    const items = state.trainedAdapters || [];
+    if (!items.length) {
+      el.trainedAdaptersList.innerHTML = `<p class="panel-note" style="margin:0;">এখনো কোনো ট্রেইন করা LoRA অ্যাডাপ্টার নেই। উপরের ফর্ম থেকে প্রথম মডেল ট্রেইন করুন।</p>`;
+      return;
+    }
+
+    el.trainedAdaptersList.innerHTML = "";
+    items.forEach((item) => {
+      const card = document.createElement("div");
+      card.className = "adapter-card";
+      const lossTxt = item.train_loss != null ? `Train Loss: ${item.train_loss}` : "";
+      const evalTxt = item.eval_loss != null ? ` · Eval: ${item.eval_loss}` : "";
+      card.innerHTML = `
+        <div class="adapter-card-head">
+          <span class="adapter-name">${escapeHtml(item.name)}</span>
+          <span class="active-genre-tag">${escapeHtml(item.prompt_format || "chat")}</span>
+        </div>
+        <div class="adapter-meta">
+          <div>Base: ${escapeHtml(item.base_model || "auto")}</div>
+          <div>${lossTxt}${evalTxt}${item.train_samples ? ` · ${toBn(item.train_samples)}টি গল্প` : ""}</div>
+        </div>
+        <div>
+          <button class="btn-secondary btn-sm load-adapter-quick-btn" type="button">স্টুডিওতে লোড করুন</button>
+        </div>
+      `;
+      card.querySelector(".load-adapter-quick-btn").addEventListener("click", () => {
+        quickLoadAdapter(item.base_model || "", item.path, item.prompt_format || "chat");
+      });
+      el.trainedAdaptersList.appendChild(card);
+    });
+  }
+
+  async function quickLoadAdapter(baseModel, adapterPath, promptFormat) {
+    showToast("ট্রেইন করা মডেল লোড হচ্ছে...");
+    try {
+      const res = await fetch("/api/model/load", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          backend: "transformers",
+          base_model: baseModel,
+          adapter_path: adapterPath,
+          prompt_format: promptFormat,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "মডেল লোড ব্যর্থ হয়েছে");
+      state.model = data.model;
+      updateModelStatusUI();
+      showToast("নতুন ট্রেইন করা মডেল লোড হয়েছে!");
+      switchView("studio");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  async function pollTrainStatus() {
+    try {
+      const res = await fetch("/api/train/status");
+      if (!res.ok) return;
+      const data = await res.json();
+      const prevStatus = state.trainStatus?.status;
+      state.trainStatus = data.train_status;
+      state.trainedAdapters = data.trained_adapters || [];
+      renderTrainStatus();
+      renderTrainedAdapters();
+      if (data.adapters) populateDiscoveredModels(data.adapters, undefined);
+      if (prevStatus === "running" && state.trainStatus.status === "completed") {
+        showToast("ট্রেইনিং সম্পন্ন হয়েছে! এখন নতুন মডেলটি লোড করে গল্প লিখুন।");
+      }
+    } catch (_) {}
+  }
+
+  function startTrainPolling() {
+    if (state.trainPollTimer) return;
+    state.trainPollTimer = setInterval(pollTrainStatus, 2000);
+  }
+
+  function stopTrainPolling() {
+    if (state.trainPollTimer) {
+      clearInterval(state.trainPollTimer);
+      state.trainPollTimer = null;
+    }
+  }
+
   function downloadMarkdown(filename, content) {
     const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -1048,6 +1224,8 @@
       state.ttsVoices = data.tts_voices || [];
       state.stories = data.stories || [];
       state.datasetStats = data.dataset_stats || null;
+      state.trainStatus = data.train_status || null;
+      state.trainedAdapters = data.trained_adapters || [];
 
       el.ttsVoiceSelect.innerHTML = state.ttsVoices
         .map((v) => `<option value="${escapeHtml(v.key)}">${escapeHtml(v.label)}</option>`)
@@ -1070,6 +1248,8 @@
       renderLibrary();
       renderDataset();
       populateDatasetCategoryList();
+      renderTrainStatus();
+      renderTrainedAdapters();
     } catch (err) {
       showToast("সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি", true);
     }
@@ -1373,6 +1553,75 @@
       } catch (_) {}
     });
   });
+
+  // Train Studio Events
+  document.querySelectorAll(".train-preset-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      el.trainBaseModel.value = btn.dataset.model || "";
+      el.trainPromptFormat.value = btn.dataset.format || "chat";
+    });
+  });
+
+  el.startTrainBtn.addEventListener("click", async () => {
+    el.startTrainBtn.disabled = true;
+    try {
+      const res = await fetch("/api/train/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          adapter_name: el.trainAdapterName.value.trim() || "my-bangla-v1",
+          base_model: el.trainBaseModel.value.trim() || "Qwen/Qwen2.5-0.5B-Instruct",
+          prompt_format: el.trainPromptFormat.value,
+          epochs: Number(el.trainEpochs.value) || 3,
+          max_seq_length: Number(el.trainSeqLen.value) || 768,
+          learning_rate: Number(el.trainLr.value) || 2e-4,
+          lora_r: Number(el.trainLoraR.value) || 16,
+          grad_accum: Number(el.trainGradAccum.value) || 8,
+          seed: Number(el.trainSeed.value) || 42,
+          smoke_test: el.trainSmokeTestChk.checked,
+          auto_prepare: el.trainAutoPrepareChk.checked,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "ট্রেইনিং শুরু করা যায়নি");
+
+      state.trainStatus = data.train_status;
+      if (data.model) {
+        state.model = data.model;
+        updateModelStatusUI();
+      }
+      if (data.dataset_stats) {
+        state.datasetStats = data.dataset_stats;
+        renderDataset();
+      }
+      renderTrainStatus();
+      showToast("ট্রেইনিং শুরু হয়েছে — নিচে লাইভ লগ দেখুন");
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      el.startTrainBtn.disabled = false;
+    }
+  });
+
+  el.stopTrainBtn.addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/train/stop", { method: "POST" });
+      const data = await res.json();
+      state.trainStatus = data.train_status;
+      state.trainedAdapters = data.trained_adapters || state.trainedAdapters;
+      renderTrainStatus();
+      renderTrainedAdapters();
+      showToast("ট্রেইনিং থামানো হয়েছে");
+    } catch (_) {}
+  });
+
+  el.loadFinishedAdapterBtn.addEventListener("click", () => {
+    const t = state.trainStatus;
+    if (!t || !t.output_dir) return;
+    quickLoadAdapter(t.base_model || "", t.output_dir, t.prompt_format || "chat");
+  });
+
+  el.refreshAdaptersBtn.addEventListener("click", pollTrainStatus);
 
   // Drawer Events
   el.openModelDrawerBtn.addEventListener("click", openDrawer);
