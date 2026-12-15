@@ -122,9 +122,9 @@ def build_config(args: argparse.Namespace) -> TrainingConfig:
         lora_alpha=(args.lora_r * 2) if args.lora_r else profile["lora_alpha"],
         use_4bit=args.use_4bit or profile.get("use_4bit", False),
         seed=args.seed,
-        logging_steps=1 if args.smoke_test else 5,
-        eval_steps=5 if args.smoke_test else 25,
-        save_steps=5 if args.smoke_test else 50,
+        logging_steps=1,
+        eval_steps=5 if args.smoke_test else 10,
+        save_steps=5 if args.smoke_test else 25,
     )
     if "lora_target_modules" in profile:
         cfg.lora_target_modules = list(profile["lora_target_modules"])
@@ -177,9 +177,10 @@ def main() -> int:
         print("Precision     : fp32")
     print(f"Base model    : {cfg.base_model}")
     print(f"Prompt format : {cfg.prompt_format}")
-    print(f"Train / Val   : {len(train_rows)} / {len(val_rows)} Bangla stories")
-    print(f"Max seq len   : {cfg.max_seq_length} tokens")
-    print(f"Output dir    : {cfg.output_dir}\n")
+    print(f"Train / Val   : {len(train_rows)} / {len(val_rows)} Bangla stories", flush=True)
+    print(f"Max seq len   : {cfg.max_seq_length} tokens", flush=True)
+    print(f"Output dir    : {cfg.output_dir}\n", flush=True)
+    print("[TRAIN_STAGE] phase=tokenizer pct=5 msg=টোকেনাইজার ও ডেটাসেট প্রস্তুত হচ্ছে...", flush=True)
 
     tokenizer = AutoTokenizer.from_pretrained(cfg.base_model, trust_remote_code=False)
     if tokenizer.pad_token is None:
@@ -250,6 +251,8 @@ def main() -> int:
     if len(train_dataset) == 0:
         print("[ERROR] No usable training sequences after tokenization. Increase --max-seq-length.")
         return 1
+
+    print("[TRAIN_STAGE] phase=model pct=10 msg=বেস মডেল GPU-তে লোড হচ্ছে...", flush=True)
 
     # Disable external HF hub kernel downloads so local training runs reliably offline
     model_kwargs: dict[str, Any] = {"low_cpu_mem_usage": True}
@@ -381,7 +384,44 @@ def main() -> int:
     training_args = TrainingArguments(**training_kwargs)
 
     class _StructuredProgressCallback(TrainerCallback):
-        """Emits machine-readable progress lines for the KothaMahal Training Studio UI."""
+        """Emits fine-grained, machine-readable progress lines every micro-step and step."""
+
+        def __init__(self) -> None:
+            self._substeps_done = 0
+            self._total_substeps = 0
+
+        def on_train_begin(self, args, state, control, **kwargs):
+            max_steps = max(1, int(state.max_steps or 1))
+            grad_acc = max(1, int(args.gradient_accumulation_steps or 1))
+            self._total_substeps = max_steps * grad_acc
+            self._substeps_done = 0
+            print(
+                f"[TRAIN_BEGIN] total_steps={max_steps} total_substeps={self._total_substeps} "
+                f"epochs={float(args.num_train_epochs):.1f}",
+                flush=True,
+            )
+
+        def on_substep_end(self, args, state, control, **kwargs):
+            self._substeps_done += 1
+            max_steps = max(1, int(state.max_steps or 1))
+            total_sub = max(self._substeps_done, self._total_substeps, 1)
+            print(
+                f"[TRAIN_SUBSTEP] substep={self._substeps_done} total_substeps={total_sub} "
+                f"step={state.global_step} total_steps={max_steps} epoch={state.epoch or 0.0:.2f}",
+                flush=True,
+            )
+
+        def on_step_end(self, args, state, control, **kwargs):
+            max_steps = max(1, int(state.max_steps or 1))
+            grad_acc = max(1, int(args.gradient_accumulation_steps or 1))
+            # Keep substep counter aligned even if grad_accum == 1 (where on_substep_end may not fire)
+            self._substeps_done = max(self._substeps_done, int(state.global_step) * grad_acc)
+            total_sub = max(self._substeps_done, self._total_substeps, 1)
+            print(
+                f"[TRAIN_SUBSTEP] substep={self._substeps_done} total_substeps={total_sub} "
+                f"step={state.global_step} total_steps={max_steps} epoch={state.epoch or 0.0:.2f}",
+                flush=True,
+            )
 
         def on_log(self, args, state, control, logs=None, **kwargs):
             if not logs:
@@ -405,6 +445,7 @@ def main() -> int:
     )
 
     train_result = trainer.train()
+    print("[TRAIN_STAGE] phase=saving pct=96 msg=ভ্যালিডেশন ও নতুন LoRA অ্যাডাপ্টার সেভ হচ্ছে...", flush=True)
     eval_metrics = trainer.evaluate() if has_val else {}
 
     out_dir = Path(cfg.output_dir)

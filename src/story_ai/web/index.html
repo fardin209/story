@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -65,6 +65,27 @@
         </button>
       </div>
     </header>
+
+    <!-- Global Sticky Live Training Progress Bar (visible across all tabs while training) -->
+    <div class="global-train-banner is-hidden" id="globalTrainBanner" role="status" aria-live="polite">
+      <div class="global-train-info">
+        <span class="pulse-dot" id="globalTrainDot"></span>
+        <strong id="globalTrainTitle">ট্রেইনিং চলছে</strong>
+        <span class="global-train-msg" id="globalTrainMsg">প্রস্তুত হচ্ছে...</span>
+      </div>
+      <div class="global-train-bar-wrap">
+        <div class="progress-track progress-track-lg">
+          <div class="progress-fill is-animated" id="globalTrainFill" style="width: 0%;"></div>
+        </div>
+        <strong class="global-train-pct" id="globalTrainPct">০%</strong>
+        <span class="global-train-eta" id="globalTrainEta"></span>
+      </div>
+      <div class="global-train-actions">
+        <button class="toolbar-btn" id="globalTrainViewBtn" type="button">বিস্তারিত</button>
+        <button class="toolbar-btn toolbar-btn-danger" id="globalTrainStopBtn" type="button">থামান</button>
+        <button class="icon-btn icon-btn-sm is-hidden" id="globalTrainDismissBtn" type="button" aria-label="বন্ধ করুন">×</button>
+      </div>
+    </div>
 
     <!-- ==================== VIEW 1: STUDIO ==================== -->
     <main class="view is-active" id="view-studio">
@@ -749,20 +770,28 @@
           </section>
 
           <!-- Right: Live Training Monitor -->
-          <section class="panel-block train-monitor">
-            <div class="field-header" style="margin-bottom: 12px;">
+          <section class="panel-block train-monitor" id="trainMonitorCard">
+            <div class="field-header" style="margin-bottom: 10px;">
               <h2 class="panel-title" style="margin: 0;">লাইভ অগ্রগতি ও লগ</h2>
               <span class="train-status-badge" id="trainStatusBadge">প্রস্তুত</span>
             </div>
 
-            <p class="panel-note" id="trainStatusMessage">ট্রেইনিংয়ের জন্য প্রস্তুত</p>
+            <div class="phase-steps" id="trainPhaseSteps">
+              <span class="phase-pill" data-phase="tokenizer">১. ডেটাসেট</span>
+              <span class="phase-pill" data-phase="model">২. মডেল লোড</span>
+              <span class="phase-pill" data-phase="training">৩. ট্রেইনিং</span>
+              <span class="phase-pill" data-phase="saving">৪. সেভ</span>
+            </div>
 
-            <div class="progress-wrap">
-              <div class="progress-track">
+            <p class="panel-note" id="trainStatusMessage" style="margin-bottom: 10px;">ট্রেইনিংয়ের জন্য প্রস্তুত</p>
+
+            <div class="progress-wrap progress-wrap-prominent">
+              <div class="progress-track progress-track-lg">
                 <div class="progress-fill" id="trainProgressFill" style="width: 0%;"></div>
               </div>
-              <span class="progress-pct" id="trainProgressPct">০%</span>
+              <span class="progress-pct progress-pct-lg" id="trainProgressPct">০%</span>
             </div>
+            <div class="eta-line" id="trainEtaLine"></div>
 
             <div class="train-metrics-mini">
               <div class="mini-stat">
@@ -924,6 +953,6 @@
   <!-- Toast Stack -->
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

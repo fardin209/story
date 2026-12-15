@@ -21,10 +21,16 @@ from typing import Any
 from story_ai.config import OUTPUTS_DIR, PROCESSED_DATA_DIR, PROJECT_ROOT
 
 
+STAGE_RE = re.compile(r"\[TRAIN_STAGE\]\s+phase=(\S+)\s+pct=(\d+)\s+msg=(.+)")
+BEGIN_RE = re.compile(r"\[TRAIN_BEGIN\]\s+total_steps=(\d+)\s+total_substeps=(\d+)\s+epochs=([0-9.]+)")
+SUBSTEP_RE = re.compile(
+    r"\[TRAIN_SUBSTEP\]\s+substep=(\d+)\s+total_substeps=(\d+)\s+step=(\d+)\s+total_steps=(\d+)\s+epoch=([0-9.]+)"
+)
 PROGRESS_RE = re.compile(
     r"\[TRAIN_PROGRESS\]\s+step=(\d+)\s+total=(\d+)\s+epoch=([0-9.]+)\s+loss=([0-9.naninf-]+)"
 )
 EVAL_RE = re.compile(r"\[TRAIN_EVAL\]\s+eval_loss=([0-9.naninf-]+)")
+WEIGHT_LOAD_RE = re.compile(r"Loading weights:\s+(\d+)%")
 SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 
@@ -97,9 +103,14 @@ class TrainerManager:
         self._message: str = "ট্রেইনিংয়ের জন্য প্রস্তুত"
         self._logs: deque[str] = deque(maxlen=400)
         self._started_at: float | None = None
+        self._train_loop_started_at: float | None = None
         self._finished_at: float | None = None
+        self._phase: str = "idle"  # idle | tokenizer | model | training | saving | completed
+        self._percent: int = 0
         self._step: int = 0
         self._total_steps: int = 0
+        self._substep: int = 0
+        self._total_substeps: int = 0
         self._epoch: float = 0.0
         self._loss: float | None = None
         self._eval_loss: float | None = None
@@ -120,17 +131,32 @@ class TrainerManager:
             if self._started_at is not None:
                 end = self._finished_at if self._finished_at is not None else time.time()
                 elapsed = max(0.0, end - self._started_at)
-            pct = 0
-            if self._total_steps > 0:
-                pct = min(100, int(round((self._step / self._total_steps) * 100)))
-            elif self._status == "completed":
+            pct = self._percent
+            if self._status == "completed":
                 pct = 100
+
+            eta_seconds: int | None = None
+            if (
+                self._status == "running"
+                and self._phase == "training"
+                and self._train_loop_started_at is not None
+                and self._substep > 0
+                and self._total_substeps > self._substep
+            ):
+                loop_elapsed = max(0.5, time.time() - self._train_loop_started_at)
+                rate = loop_elapsed / self._substep
+                eta_seconds = max(1, int(round(rate * (self._total_substeps - self._substep))))
+
             return {
                 "status": self._status,
+                "phase": self._phase,
                 "message": self._message,
                 "step": self._step,
                 "total_steps": self._total_steps,
+                "substep": self._substep,
+                "total_substeps": self._total_substeps,
                 "percent": pct,
+                "eta_seconds": eta_seconds,
                 "epoch": round(self._epoch, 2),
                 "loss": self._loss,
                 "eval_loss": self._eval_loss,
@@ -194,11 +220,16 @@ class TrainerManager:
             self._logs.clear()
             self._loss_history.clear()
             self._status = "running"
-            self._message = f"ট্রেইনিং শুরু হয়েছে ({safe_name})..."
+            self._phase = "tokenizer"
+            self._percent = 3
+            self._message = f"ট্রেইনিং শুরু হচ্ছে ({safe_name})..."
             self._started_at = time.time()
+            self._train_loop_started_at = None
             self._finished_at = None
             self._step = 0
             self._total_steps = 5 if cfg.smoke_test else 0
+            self._substep = 0
+            self._total_substeps = 0
             self._epoch = 0.0
             self._loss = None
             self._eval_loss = None
@@ -261,10 +292,53 @@ class TrainerManager:
                 if not sub:
                     continue
                 with self._lock:
+                    m_stage = STAGE_RE.search(sub)
+                    if m_stage:
+                        self._phase = m_stage.group(1)
+                        self._percent = max(self._percent, min(99, int(m_stage.group(2))))
+                        self._message = m_stage.group(3).strip()
+
+                    m_load = WEIGHT_LOAD_RE.search(sub)
+                    if m_load and self._phase in ("tokenizer", "model"):
+                        load_pct = int(m_load.group(1))
+                        # Map weight loading 0..100% -> overall 10..20%
+                        self._phase = "model"
+                        self._percent = max(self._percent, 10 + int(load_pct * 0.10))
+                        self._message = f"বেস মডেল GPU-তে লোড হচ্ছে ({load_pct}%)..."
+
+                    m_begin = BEGIN_RE.search(sub)
+                    if m_begin:
+                        self._phase = "training"
+                        self._total_steps = int(m_begin.group(1))
+                        self._total_substeps = int(m_begin.group(2))
+                        self._train_loop_started_at = time.time()
+                        self._percent = max(self._percent, 22)
+                        self._message = f"ট্রেইনিং শুরু হয়েছে (মোট {self._total_steps} ধাপ)..."
+
+                    m_sub = SUBSTEP_RE.search(sub)
+                    if m_sub:
+                        self._phase = "training"
+                        if self._train_loop_started_at is None:
+                            self._train_loop_started_at = time.time()
+                        self._substep = int(m_sub.group(1))
+                        self._total_substeps = max(self._substep, int(m_sub.group(2)), 1)
+                        self._step = int(m_sub.group(3))
+                        self._total_steps = max(self._step, int(m_sub.group(4)), 1)
+                        self._epoch = float(m_sub.group(5))
+                        # Map training loop 0..100% -> overall 22..95%
+                        ratio = self._substep / self._total_substeps
+                        self._percent = max(self._percent, min(95, 22 + int(round(ratio * 73))))
+                        loss_str = f" · Loss: {self._loss}" if self._loss is not None else ""
+                        self._message = (
+                            f"ট্রেইনিং চলছে — ধাপ {self._step}/{self._total_steps} "
+                            f"(ব্যাচ {self._substep}/{self._total_substeps}){loss_str}"
+                        )
+
                     m_prog = PROGRESS_RE.search(sub)
                     if m_prog:
+                        self._phase = "training"
                         self._step = int(m_prog.group(1))
-                        self._total_steps = int(m_prog.group(2))
+                        self._total_steps = max(self._step, int(m_prog.group(2)), 1)
                         self._epoch = float(m_prog.group(3))
                         try:
                             loss_val = round(float(m_prog.group(4)), 4)
@@ -272,7 +346,9 @@ class TrainerManager:
                             self._loss_history.append({"step": self._step, "loss": loss_val})
                         except ValueError:
                             pass
-                        self._message = f"ট্রেইনিং চলছে: ধাপ {self._step}/{self._total_steps} (Loss: {self._loss})"
+                        step_pct = 22 + int(round((self._step / self._total_steps) * 73))
+                        self._percent = max(self._percent, min(95, step_pct))
+                        self._message = f"ট্রেইনিং চলছে — ধাপ {self._step}/{self._total_steps} · Loss: {self._loss}"
 
                     m_eval = EVAL_RE.search(sub)
                     if m_eval:
@@ -288,9 +364,12 @@ class TrainerManager:
             self._finished_at = time.time()
             if self._stop_requested:
                 self._status = "stopped"
+                self._phase = "idle"
                 self._message = "ট্রেইনিং বন্ধ করা হয়েছে।"
             elif rc == 0:
                 self._status = "completed"
+                self._phase = "completed"
+                self._percent = 100
                 if self._total_steps > 0:
                     self._step = self._total_steps
                 self._message = f"ট্রেইনিং সফলভাবে সম্পন্ন! সেভ হয়েছে: outputs/{self._adapter_name}"

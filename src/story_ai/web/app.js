@@ -97,6 +97,7 @@
     trainStatus: null,
     trainedAdapters: [],
     trainPollTimer: null,
+    trainBannerDismissed: false,
     ingestPollTimer: null,
     ingestLastResultKey: "",
   };
@@ -250,10 +251,23 @@
     trainSmokeTestChk: document.getElementById("trainSmokeTestChk"),
     startTrainBtn: document.getElementById("startTrainBtn"),
     stopTrainBtn: document.getElementById("stopTrainBtn"),
+    trainMonitorCard: document.getElementById("trainMonitorCard"),
+    trainPhaseSteps: document.querySelectorAll("#trainPhaseSteps .phase-pill"),
     trainStatusBadge: document.getElementById("trainStatusBadge"),
     trainStatusMessage: document.getElementById("trainStatusMessage"),
     trainProgressFill: document.getElementById("trainProgressFill"),
     trainProgressPct: document.getElementById("trainProgressPct"),
+    trainEtaLine: document.getElementById("trainEtaLine"),
+    globalTrainBanner: document.getElementById("globalTrainBanner"),
+    globalTrainDot: document.getElementById("globalTrainDot"),
+    globalTrainTitle: document.getElementById("globalTrainTitle"),
+    globalTrainMsg: document.getElementById("globalTrainMsg"),
+    globalTrainFill: document.getElementById("globalTrainFill"),
+    globalTrainPct: document.getElementById("globalTrainPct"),
+    globalTrainEta: document.getElementById("globalTrainEta"),
+    globalTrainViewBtn: document.getElementById("globalTrainViewBtn"),
+    globalTrainStopBtn: document.getElementById("globalTrainStopBtn"),
+    globalTrainDismissBtn: document.getElementById("globalTrainDismissBtn"),
     trainStepVal: document.getElementById("trainStepVal"),
     trainLossVal: document.getElementById("trainLossVal"),
     trainEvalLossVal: document.getElementById("trainEvalLossVal"),
@@ -1101,9 +1115,13 @@
     stopped: "বন্ধ করা হয়েছে",
   };
 
+  const PHASE_ORDER = ["tokenizer", "model", "training", "saving", "completed"];
+
   function renderTrainStatus() {
-    const t = state.trainStatus || { status: "idle", message: "ট্রেইনিংয়ের জন্য প্রস্তুত", logs: [] };
+    const t = state.trainStatus || { status: "idle", phase: "idle", message: "ট্রেইনিংয়ের জন্য প্রস্তুত", logs: [] };
     const isRunning = t.status === "running";
+    const isCompleted = t.status === "completed";
+    const isFailed = t.status === "failed";
 
     el.trainNavDot.classList.toggle("is-hidden", !isRunning);
     el.startTrainBtn.classList.toggle("is-hidden", isRunning);
@@ -1111,21 +1129,62 @@
 
     el.trainStatusBadge.textContent = TRAIN_STATUS_LABELS[t.status] || t.status;
     el.trainStatusBadge.className = "train-status-badge";
-    if (t.status === "running") el.trainStatusBadge.classList.add("is-running");
-    if (t.status === "completed") el.trainStatusBadge.classList.add("is-completed");
-    if (t.status === "failed") el.trainStatusBadge.classList.add("is-failed");
+    if (isRunning) el.trainStatusBadge.classList.add("is-running");
+    if (isCompleted) el.trainStatusBadge.classList.add("is-completed");
+    if (isFailed) el.trainStatusBadge.classList.add("is-failed");
+
+    // Update 4 phase step pills
+    const activePhaseIdx = PHASE_ORDER.indexOf(t.phase || "idle");
+    el.trainPhaseSteps.forEach((pill) => {
+      const idx = PHASE_ORDER.indexOf(pill.dataset.phase);
+      pill.classList.toggle("is-done", isCompleted || (activePhaseIdx > idx && idx >= 0));
+      pill.classList.toggle("is-active", isRunning && activePhaseIdx === idx);
+    });
 
     el.trainStatusMessage.textContent = t.message || "";
     const pct = Number(t.percent || 0);
     el.trainProgressFill.style.width = `${pct}%`;
+    el.trainProgressFill.classList.toggle("is-animated", isRunning);
+    el.trainProgressFill.classList.toggle("is-done", isCompleted);
     el.trainProgressPct.textContent = `${toBn(pct)}%`;
 
-    el.trainStepVal.textContent = `${toBn(t.step || 0)} / ${toBn(t.total_steps || 0)}`;
+    const etaText =
+      isRunning && t.eta_seconds != null
+        ? `বাকি সময় ~${formatDurationBn(t.eta_seconds)}`
+        : isRunning
+        ? "সময় হিসাব হচ্ছে..."
+        : "";
+    el.trainEtaLine.textContent = etaText;
+
+    const stepDisplay = t.total_substeps
+      ? `${toBn(t.step || 0)}/${toBn(t.total_steps || 0)} (${toBn(t.substep || 0)}/${toBn(t.total_substeps)})`
+      : `${toBn(t.step || 0)} / ${toBn(t.total_steps || 0)}`;
+    el.trainStepVal.textContent = stepDisplay;
     el.trainLossVal.textContent = t.loss !== null && t.loss !== undefined ? String(t.loss) : "—";
     el.trainEvalLossVal.textContent = t.eval_loss !== null && t.eval_loss !== undefined ? String(t.eval_loss) : "—";
     el.trainElapsedVal.textContent = formatDurationBn(t.elapsed_seconds || 0);
 
-    el.trainReadyCallout.classList.toggle("is-hidden", t.status !== "completed" || !t.output_dir);
+    el.trainReadyCallout.classList.toggle("is-hidden", !isCompleted || !t.output_dir);
+
+    // Update global sticky top progress banner (visible across all tabs!)
+    const showGlobal = isRunning || ((isCompleted || isFailed) && !state.trainBannerDismissed);
+    el.globalTrainBanner.classList.toggle("is-hidden", !showGlobal);
+    el.globalTrainBanner.classList.toggle("is-completed", isCompleted);
+    el.globalTrainBanner.classList.toggle("is-failed", isFailed);
+    el.globalTrainDot.classList.toggle("is-hidden", !isRunning);
+    el.globalTrainTitle.textContent = isRunning
+      ? `ট্রেইনিং চলছে (${t.adapter_name || "LoRA"})`
+      : isCompleted
+      ? `ট্রেইনিং সম্পন্ন (${t.adapter_name || "LoRA"})`
+      : "ট্রেইনিং ত্রুটি";
+    el.globalTrainMsg.textContent = t.message || "";
+    el.globalTrainFill.style.width = `${pct}%`;
+    el.globalTrainFill.classList.toggle("is-animated", isRunning);
+    el.globalTrainFill.classList.toggle("is-done", isCompleted);
+    el.globalTrainPct.textContent = `${toBn(pct)}%`;
+    el.globalTrainEta.textContent = etaText;
+    el.globalTrainStopBtn.classList.toggle("is-hidden", !isRunning);
+    el.globalTrainDismissBtn.classList.toggle("is-hidden", isRunning);
 
     if (t.logs && t.logs.length > 0) {
       el.trainLogConsole.textContent = t.logs.join("\n");
@@ -1133,6 +1192,7 @@
     }
 
     if (isRunning) {
+      state.trainBannerDismissed = false;
       startTrainPolling();
     } else {
       stopTrainPolling();
@@ -1216,7 +1276,7 @@
 
   function startTrainPolling() {
     if (state.trainPollTimer) return;
-    state.trainPollTimer = setInterval(pollTrainStatus, 2000);
+    state.trainPollTimer = setInterval(pollTrainStatus, 1200);
   }
 
   function stopTrainPolling() {
@@ -1825,8 +1885,10 @@
         state.datasetStats = data.dataset_stats;
         renderDataset();
       }
+      state.trainBannerDismissed = false;
       renderTrainStatus();
-      showToast("ট্রেইনিং শুরু হয়েছে — নিচে লাইভ লগ দেখুন");
+      el.trainMonitorCard.scrollIntoView({ behavior: "smooth", block: "center" });
+      showToast("ট্রেইনিং শুরু হয়েছে — উপরে লাইভ প্রগ্রেস বার দেখুন");
     } catch (err) {
       showToast(err.message, true);
     } finally {
@@ -1854,6 +1916,16 @@
   });
 
   el.refreshAdaptersBtn.addEventListener("click", pollTrainStatus);
+
+  el.globalTrainViewBtn.addEventListener("click", () => {
+    switchView("train");
+    setTimeout(() => el.trainMonitorCard.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+  });
+  el.globalTrainStopBtn.addEventListener("click", () => el.stopTrainBtn.click());
+  el.globalTrainDismissBtn.addEventListener("click", () => {
+    state.trainBannerDismissed = true;
+    el.globalTrainBanner.classList.add("is-hidden");
+  });
 
   // Drawer Events
   el.openModelDrawerBtn.addEventListener("click", openDrawer);

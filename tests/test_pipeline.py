@@ -46,7 +46,14 @@ from story_ai.formatting import (
 )
 from story_ai.generator import read_saved_story, save_story_markdown
 from story_ai.media_ingest import is_valid_youtube_url, parse_vtt_to_text
-from story_ai.trainer_manager import sanitize_adapter_name
+from story_ai.trainer_manager import (
+    BEGIN_RE,
+    PROGRESS_RE,
+    STAGE_RE,
+    SUBSTEP_RE,
+    WEIGHT_LOAD_RE,
+    sanitize_adapter_name,
+)
 from story_ai.tts import strip_markdown_for_speech
 
 
@@ -352,8 +359,18 @@ class TestProjectIntegrity(unittest.TestCase):
         # Train status & dataset download endpoints
         ts = client.get("/api/train/status")
         self.assertEqual(ts.status_code, 200)
-        self.assertEqual(ts.json()["train_status"]["status"], "idle")
+        ts_json = ts.json()["train_status"]
+        self.assertEqual(ts_json["status"], "idle")
+        self.assertIn("phase", ts_json)
+        self.assertIn("eta_seconds", ts_json)
         self.assertEqual(sanitize_adapter_name("my custom/lora!!"), "my-custom-lora")
+        self.assertIsNotNone(STAGE_RE.search("[TRAIN_STAGE] phase=model pct=10 msg=লোড হচ্ছে"))
+        self.assertIsNotNone(WEIGHT_LOAD_RE.search("Loading weights:  45%|████| 130/290"))
+        self.assertIsNotNone(BEGIN_RE.search("[TRAIN_BEGIN] total_steps=5 total_substeps=40 epochs=3.0"))
+        self.assertIsNotNone(
+            SUBSTEP_RE.search("[TRAIN_SUBSTEP] substep=8 total_substeps=40 step=1 total_steps=5 epoch=0.60")
+        )
+        self.assertIsNotNone(PROGRESS_RE.search("[TRAIN_PROGRESS] step=1 total=5 epoch=0.60 loss=1.1234"))
 
         bad_split = client.get("/api/dataset/download/secret")
         self.assertEqual(bad_split.status_code, 400)

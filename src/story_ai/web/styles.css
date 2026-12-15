@@ -1454,6 +1454,145 @@ input[type="range"] {
   }
 }
 
+/* ==================== GLOBAL STICKY TRAINING PROGRESS BAR ==================== */
+.global-train-banner {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 20px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--accent);
+  flex-wrap: wrap;
+}
+
+.global-train-banner.is-completed {
+  border-bottom-color: var(--success);
+}
+
+.global-train-banner.is-failed {
+  border-bottom-color: var(--danger);
+}
+
+.global-train-info {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.88rem;
+  min-width: 0;
+}
+
+.global-train-msg {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+
+.global-train-bar-wrap {
+  flex: 1;
+  min-width: 220px;
+  max-width: 480px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.global-train-pct {
+  font-size: 0.94rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  min-width: 42px;
+  text-align: right;
+}
+
+.global-train-eta {
+  font-size: 0.82rem;
+  color: var(--brass);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.global-train-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.progress-track-lg {
+  height: 13px;
+}
+
+.progress-pct-lg {
+  font-size: 1.05rem;
+  font-weight: 700;
+  min-width: 48px;
+}
+
+.progress-wrap-prominent {
+  margin-bottom: 6px;
+}
+
+.progress-fill.is-animated {
+  background-image: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent-hover) 50%,
+    var(--accent) 100%
+  );
+  background-size: 200% 100%;
+  animation: progressShimmer 1.6s linear infinite;
+}
+
+.progress-fill.is-done {
+  background: var(--success);
+  animation: none;
+}
+
+@keyframes progressShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: 0 0; }
+}
+
+.phase-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.phase-pill {
+  font-size: 0.79rem;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+}
+
+.phase-pill.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.phase-pill.is-done {
+  border-color: var(--success);
+  color: var(--success);
+}
+
+.eta-line {
+  font-size: 0.83rem;
+  color: var(--brass);
+  margin-bottom: 12px;
+  min-height: 1.2em;
+  font-variant-numeric: tabular-nums;
+}
+
 .story-editor {
   width: 100%;
   min-height: 58vh;
