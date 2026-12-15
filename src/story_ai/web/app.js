@@ -87,6 +87,7 @@
     selectedCategory: "",
     selectedTone: "",
     selectedLength: "",
+    outputScript: "bangla",
     currentStory: "",
     stories: [],
     libraryFilter: "সব",
@@ -96,6 +97,7 @@
     datasetStats: null,
     trainStatus: null,
     trainedAdapters: [],
+    trainSpeedMode: "turbo",
     trainPollTimer: null,
     trainBannerDismissed: false,
     ingestPollTimer: null,
@@ -128,6 +130,7 @@
     toneChips: document.getElementById("toneChips"),
     lengthSegments: document.getElementById("lengthSegments"),
     lengthHint: document.getElementById("lengthHint"),
+    outputScriptTabs: document.querySelectorAll("#outputScriptTabs .seg-btn"),
     inspireBtn: document.getElementById("inspireBtn"),
     premiseInput: document.getElementById("premiseInput"),
     tagsInput: document.getElementById("tagsInput"),
@@ -238,9 +241,11 @@
     saveAndTrainBtn: document.getElementById("saveAndTrainBtn"),
 
     // Train Studio
+    trainSpeedTabs: document.querySelectorAll("#trainSpeedTabs .seg-btn"),
     trainAdapterName: document.getElementById("trainAdapterName"),
     trainBaseModel: document.getElementById("trainBaseModel"),
     trainPromptFormat: document.getElementById("trainPromptFormat"),
+    trainCategoryFilter: document.getElementById("trainCategoryFilter"),
     trainEpochs: document.getElementById("trainEpochs"),
     trainSeqLen: document.getElementById("trainSeqLen"),
     trainLoraR: document.getElementById("trainLoraR"),
@@ -250,7 +255,13 @@
     trainAutoPrepareChk: document.getElementById("trainAutoPrepareChk"),
     trainSmokeTestChk: document.getElementById("trainSmokeTestChk"),
     startTrainBtn: document.getElementById("startTrainBtn"),
+    addToQueueBtn: document.getElementById("addToQueueBtn"),
     stopTrainBtn: document.getElementById("stopTrainBtn"),
+    queueCountSpan: document.getElementById("queueCountSpan"),
+    queueAllCategoriesBtn: document.getElementById("queueAllCategoriesBtn"),
+    clearQueueBtn: document.getElementById("clearQueueBtn"),
+    trainQueueList: document.getElementById("trainQueueList"),
+    runQueueBtn: document.getElementById("runQueueBtn"),
     trainMonitorCard: document.getElementById("trainMonitorCard"),
     trainPhaseSteps: document.querySelectorAll("#trainPhaseSteps .phase-pill"),
     trainStatusBadge: document.getElementById("trainStatusBadge"),
@@ -258,6 +269,7 @@
     trainProgressFill: document.getElementById("trainProgressFill"),
     trainProgressPct: document.getElementById("trainProgressPct"),
     trainEtaLine: document.getElementById("trainEtaLine"),
+    trainEtaCardVal: document.getElementById("trainEtaCardVal"),
     globalTrainBanner: document.getElementById("globalTrainBanner"),
     globalTrainDot: document.getElementById("globalTrainDot"),
     globalTrainTitle: document.getElementById("globalTrainTitle"),
@@ -677,6 +689,7 @@
       title: el.titleInput.value.trim(),
       characters: el.charactersInput.value.trim(),
       setting: el.settingInput.value.trim(),
+      output_script: state.outputScript || "bangla",
       max_new_tokens: Number(el.maxTokensSlider.value),
       temperature: Number(el.tempSlider.value),
       top_p: Number(el.topPSlider.value),
@@ -1096,6 +1109,13 @@
     if (!el.trainStoryCat.value && state.categories[0]) {
       el.trainStoryCat.value = state.categories[0];
     }
+    const prevFilter = el.trainCategoryFilter.value;
+    const dsCats = Object.keys(state.datasetStats?.categories || {});
+    const filterCats = dsCats.length ? dsCats : state.categories;
+    el.trainCategoryFilter.innerHTML =
+      `<option value="">সব ক্যাটাগরি একসাথে</option>` +
+      filterCats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+    if (filterCats.includes(prevFilter)) el.trainCategoryFilter.value = prevFilter;
   }
 
   /* ==================== TRAIN STUDIO ==================== */
@@ -1152,9 +1172,19 @@
       isRunning && t.eta_seconds != null
         ? `বাকি সময় ~${formatDurationBn(t.eta_seconds)}`
         : isRunning
-        ? "সময় হিসাব হচ্ছে..."
+        ? "বাকি সময় হিসাব হচ্ছে..."
+        : isCompleted
+        ? "সম্পন্ন!"
         : "";
     el.trainEtaLine.textContent = etaText;
+    el.trainEtaCardVal.textContent =
+      isRunning && t.eta_seconds != null
+        ? `~${formatDurationBn(t.eta_seconds)}`
+        : isRunning
+        ? "হিসাব হচ্ছে..."
+        : isCompleted
+        ? "০ সে."
+        : "—";
 
     const stepDisplay = t.total_substeps
       ? `${toBn(t.step || 0)}/${toBn(t.total_steps || 0)} (${toBn(t.substep || 0)}/${toBn(t.total_substeps)})`
@@ -1166,22 +1196,62 @@
 
     el.trainReadyCallout.classList.toggle("is-hidden", !isCompleted || !t.output_dir);
 
+    // Render Multi-Train Queue
+    const queue = t.queue || [];
+    el.queueCountSpan.textContent = toBn(queue.length);
+    const hasPending = queue.some((q) => q.status === "queued");
+    el.runQueueBtn.classList.toggle("is-hidden", !hasPending || isRunning);
+    if (!queue.length) {
+      el.trainQueueList.innerHTML = `<div class="queue-empty">একাধিক মডেল বা ক্যাটাগরি একসাথে ট্রেইন করতে "+ কিউতে যোগ করুন" চাপুন।</div>`;
+    } else {
+      const qLabels = { queued: "অপেক্ষমান", running: "চলছে", completed: "সম্পন্ন", failed: "ত্রুটি", stopped: "বন্ধ" };
+      el.trainQueueList.innerHTML = "";
+      queue.forEach((item, idx) => {
+        const row = document.createElement("div");
+        row.className = `queue-item${item.status === "running" ? " is-running" : ""}${item.status === "completed" ? " is-completed" : ""}`;
+        row.innerHTML = `
+          <div class="queue-item-info">
+            <span class="queue-item-title">${toBn(idx + 1)}. ${escapeHtml(item.adapter_name)}</span>
+            <span class="queue-item-sub">${escapeHtml(item.category_filter || "সব ক্যাটাগরি")} · ${escapeHtml(item.speed_mode)} · ${toBn(item.epochs)} epoch</span>
+          </div>
+          <div class="queue-item-right">
+            <span class="train-status-badge${item.status === "running" ? " is-running" : ""}${item.status === "completed" ? " is-completed" : ""}${item.status === "failed" ? " is-failed" : ""}">${qLabels[item.status] || item.status}</span>
+            ${item.status !== "running" ? `<button class="icon-btn icon-btn-sm queue-del-btn" type="button" title="সরান">×</button>` : ""}
+          </div>
+        `;
+        const delBtn = row.querySelector(".queue-del-btn");
+        if (delBtn) {
+          delBtn.addEventListener("click", async () => {
+            const res = await fetch(`/api/train/queue/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+            if (res.ok) {
+              const data = await res.json();
+              state.trainStatus = data.train_status;
+              renderTrainStatus();
+            }
+          });
+        }
+        el.trainQueueList.appendChild(row);
+      });
+    }
+
     // Update global sticky top progress banner (visible across all tabs!)
     const showGlobal = isRunning || ((isCompleted || isFailed) && !state.trainBannerDismissed);
+    const displayPct = (t.queue_total || 0) > 1 ? Number(t.overall_percent || pct) : pct;
+    const queuePrefix = (t.queue_total || 0) > 1 ? `কিউ ${toBn(t.queue_index || 1)}/${toBn(t.queue_total)} · ` : "";
     el.globalTrainBanner.classList.toggle("is-hidden", !showGlobal);
     el.globalTrainBanner.classList.toggle("is-completed", isCompleted);
     el.globalTrainBanner.classList.toggle("is-failed", isFailed);
     el.globalTrainDot.classList.toggle("is-hidden", !isRunning);
     el.globalTrainTitle.textContent = isRunning
-      ? `ট্রেইনিং চলছে (${t.adapter_name || "LoRA"})`
+      ? `${queuePrefix}ট্রেইনিং চলছে (${t.adapter_name || "LoRA"})`
       : isCompleted
-      ? `ট্রেইনিং সম্পন্ন (${t.adapter_name || "LoRA"})`
+      ? `${queuePrefix}ট্রেইনিং সম্পন্ন (${t.adapter_name || "LoRA"})`
       : "ট্রেইনিং ত্রুটি";
     el.globalTrainMsg.textContent = t.message || "";
-    el.globalTrainFill.style.width = `${pct}%`;
+    el.globalTrainFill.style.width = `${displayPct}%`;
     el.globalTrainFill.classList.toggle("is-animated", isRunning);
     el.globalTrainFill.classList.toggle("is-done", isCompleted);
-    el.globalTrainPct.textContent = `${toBn(pct)}%`;
+    el.globalTrainPct.textContent = `${toBn(displayPct)}%`;
     el.globalTrainEta.textContent = etaText;
     el.globalTrainStopBtn.classList.toggle("is-hidden", !isRunning);
     el.globalTrainDismissBtn.classList.toggle("is-hidden", isRunning);
@@ -1489,6 +1559,14 @@
       e.preventDefault();
       addCustomCategory();
     }
+  });
+
+  // Output Script Toggle (Bangla / Banglish)
+  el.outputScriptTabs.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.outputScript = btn.dataset.script || "bangla";
+      el.outputScriptTabs.forEach((b) => b.classList.toggle("is-active", b === btn));
+    });
   });
 
   // Inspire Me
@@ -1810,16 +1888,16 @@
   });
 
   el.extractAudioBtn.addEventListener("click", async () => {
-    const file = el.audioFileInput.files && el.audioFileInput.files[0];
-    if (!file) {
-      showToast("আগে একটি অডিও ফাইল নির্বাচন করুন (.mp3, .m4a, .wav)", true);
+    const fileList = el.audioFileInput.files;
+    if (!fileList || fileList.length === 0) {
+      showToast("আগে এক বা একাধিক অডিও ফাইল নির্বাচন করুন (.mp3, .m4a, .wav)", true);
       return;
     }
     state.ingestLastResultKey = "";
     el.extractAudioBtn.disabled = true;
     try {
       const form = new FormData();
-      form.append("file", file);
+      Array.from(fileList).forEach((f) => form.append("files", f));
       form.append("whisper_model", el.audioWhisperModelSelect.value);
       const res = await fetch("/api/ingest/audio", { method: "POST", body: form });
       const data = await res.json();
@@ -1829,7 +1907,7 @@
         updateModelStatusUI();
       }
       renderIngestStatus(data.ingest_status);
-      showToast("অডিও থেকে বাংলা টেক্সট তৈরি শুরু হয়েছে...");
+      showToast(`${toBn(fileList.length)}টি অডিও ফাইল থেকে বাংলা টেক্সট তৈরি শুরু হয়েছে...`);
     } catch (err) {
       showToast(err.message, true);
       el.extractAudioBtn.disabled = false;
@@ -1846,6 +1924,52 @@
   });
 
   // Train Studio Events
+  const SPEED_UI_DEFAULTS = {
+    turbo: { seqLen: "512", loraR: "8", lr: "0.0003", gradAccum: "2" },
+    balanced: { seqLen: "512", loraR: "16", lr: "0.0002", gradAccum: "4" },
+    deep: { seqLen: "768", loraR: "16", lr: "0.0002", gradAccum: "8" },
+  };
+
+  function collectTrainPayload(overrides = {}) {
+    return {
+      adapter_name: el.trainAdapterName.value.trim() || "my-bangla-v1",
+      base_model: el.trainBaseModel.value.trim() || "Qwen/Qwen2.5-0.5B-Instruct",
+      prompt_format: el.trainPromptFormat.value,
+      speed_mode: state.trainSpeedMode || "turbo",
+      category_filter: el.trainCategoryFilter.value || "",
+      epochs: Number(el.trainEpochs.value) || 3,
+      max_seq_length: Number(el.trainSeqLen.value) || 384,
+      learning_rate: Number(el.trainLr.value) || 3e-4,
+      lora_r: Number(el.trainLoraR.value) || 8,
+      grad_accum: Number(el.trainGradAccum.value) || 2,
+      seed: Number(el.trainSeed.value) || 42,
+      smoke_test: el.trainSmokeTestChk.checked,
+      auto_prepare: el.trainAutoPrepareChk.checked,
+      ...overrides,
+    };
+  }
+
+  function bumpAdapterNameSuffix() {
+    const cur = el.trainAdapterName.value.trim() || "my-bangla-v1";
+    const m = cur.match(/^(.*?)(\d+)$/);
+    el.trainAdapterName.value = m ? `${m[1]}${Number(m[2]) + 1}` : `${cur}-2`;
+  }
+
+  el.trainSpeedTabs.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.speed || "turbo";
+      state.trainSpeedMode = mode;
+      el.trainSpeedTabs.forEach((b) => b.classList.toggle("is-active", b === btn));
+      const d = SPEED_UI_DEFAULTS[mode];
+      if (d) {
+        el.trainSeqLen.value = d.seqLen;
+        el.trainLoraR.value = d.loraR;
+        el.trainLr.value = d.lr;
+        el.trainGradAccum.value = d.gradAccum;
+      }
+    });
+  });
+
   document.querySelectorAll(".train-preset-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
       el.trainBaseModel.value = btn.dataset.model || "";
@@ -1859,19 +1983,7 @@
       const res = await fetch("/api/train/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          adapter_name: el.trainAdapterName.value.trim() || "my-bangla-v1",
-          base_model: el.trainBaseModel.value.trim() || "Qwen/Qwen2.5-0.5B-Instruct",
-          prompt_format: el.trainPromptFormat.value,
-          epochs: Number(el.trainEpochs.value) || 3,
-          max_seq_length: Number(el.trainSeqLen.value) || 768,
-          learning_rate: Number(el.trainLr.value) || 2e-4,
-          lora_r: Number(el.trainLoraR.value) || 16,
-          grad_accum: Number(el.trainGradAccum.value) || 8,
-          seed: Number(el.trainSeed.value) || 42,
-          smoke_test: el.trainSmokeTestChk.checked,
-          auto_prepare: el.trainAutoPrepareChk.checked,
-        }),
+        body: JSON.stringify(collectTrainPayload()),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "ট্রেইনিং শুরু করা যায়নি");
@@ -1888,11 +2000,93 @@
       state.trainBannerDismissed = false;
       renderTrainStatus();
       el.trainMonitorCard.scrollIntoView({ behavior: "smooth", block: "center" });
-      showToast("ট্রেইনিং শুরু হয়েছে — উপরে লাইভ প্রগ্রেস বার দেখুন");
+      showToast("টার্বো ট্রেইনিং শুরু হয়েছে — উপরে লাইভ % ও বাকি সময় দেখুন");
     } catch (err) {
       showToast(err.message, true);
     } finally {
       el.startTrainBtn.disabled = false;
+    }
+  });
+
+  el.addToQueueBtn.addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/train/queue/add", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(collectTrainPayload()),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "কিউতে যোগ করা যায়নি");
+      state.trainStatus = data.train_status;
+      renderTrainStatus();
+      bumpAdapterNameSuffix();
+      showToast("মডেলটি মাল্টি-ট্রেইন কিউতে যোগ হয়েছে!");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  el.queueAllCategoriesBtn.addEventListener("click", async () => {
+    const cats = Object.keys(state.datasetStats?.categories || {});
+    if (!cats.length) {
+      showToast("আগে ডেটাসেট প্রস্তুত করুন যাতে ক্যাটাগরিগুলো পাওয়া যায়", true);
+      return;
+    }
+    try {
+      for (let i = 0; i < cats.length; i++) {
+        const payload = collectTrainPayload({
+          adapter_name: `cat-${i + 1}-${state.trainSpeedMode}`,
+          category_filter: cats[i],
+        });
+        const res = await fetch("/api/train/queue/add", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          state.trainStatus = data.train_status;
+        }
+      }
+      renderTrainStatus();
+      showToast(`সবগুলো ${toBn(cats.length)}টি ক্যাটাগরির আলাদা মডেল কিউতে যোগ হয়েছে!`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  el.runQueueBtn.addEventListener("click", async () => {
+    el.runQueueBtn.disabled = true;
+    try {
+      const res = await fetch("/api/train/queue/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ auto_prepare: el.trainAutoPrepareChk.checked, jobs: [] }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "কিউ শুরু করা যায়নি");
+      state.trainStatus = data.train_status;
+      if (data.model) {
+        state.model = data.model;
+        updateModelStatusUI();
+      }
+      state.trainBannerDismissed = false;
+      renderTrainStatus();
+      el.trainMonitorCard.scrollIntoView({ behavior: "smooth", block: "center" });
+      showToast("মাল্টি-ট্রেইন কিউ শুরু হয়েছে — একের পর এক সবগুলো ট্রেইন হবে!");
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      el.runQueueBtn.disabled = false;
+    }
+  });
+
+  el.clearQueueBtn.addEventListener("click", async () => {
+    const res = await fetch("/api/train/queue/clear", { method: "POST" });
+    if (res.ok) {
+      const data = await res.json();
+      state.trainStatus = data.train_status;
+      renderTrainStatus();
     }
   });
 

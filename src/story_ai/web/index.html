@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=9" />
+  <link rel="stylesheet" href="/static/styles.css?v=11" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -128,10 +128,21 @@
               <div class="segmented" id="lengthSegments" role="radiogroup" aria-label="গল্পের দৈর্ঘ্য"></div>
             </section>
 
+            <!-- Output Script Selector (Bangla / Banglish) -->
+            <section class="field-group">
+              <div class="field-header">
+                <label class="field-label">গল্পের ভাষা (প্রম্পট বাংলা বা Banglish দুটোই বুঝবে)</label>
+              </div>
+              <div class="segmented segmented-two" id="outputScriptTabs" role="radiogroup" aria-label="গল্পের লিপি">
+                <button class="seg-btn is-active" data-script="bangla" type="button">বাংলা লিপি</button>
+                <button class="seg-btn" data-script="banglish" type="button">Banglish</button>
+              </div>
+            </section>
+
             <!-- Premise + Inspire Me -->
             <section class="field-group">
               <div class="field-header">
-                <label class="field-label" for="premiseInput">মূল ভাবনা বা পটভূমি (ঐচ্ছিক)</label>
+                <label class="field-label" for="premiseInput">মূল ভাবনা বা পটভূমি (বাংলা / Banglish)</label>
                 <button class="text-action accent-link" id="inspireBtn" type="button">
                   <svg class="icon-xs" viewBox="0 0 18 18" fill="none" aria-hidden="true">
                     <path d="M9 2L10.6 6.8L15.5 8.5L10.6 10.2L9 15L7.4 10.2L2.5 8.5L7.4 6.8L9 2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
@@ -143,7 +154,7 @@
                 id="premiseInput"
                 class="textarea-control"
                 rows="3"
-                placeholder="ফাঁকা রাখলে এআই নিজেই ক্যাটাগরি অনুযায়ী গল্পের প্লট তৈরি করবে..."
+                placeholder="বাংলা বা Banglish-এ লিখুন — যেমন: bristi veja sondhay dhakar cafe te purono premer sathe dekha..."
               ></textarea>
             </section>
 
@@ -576,12 +587,12 @@
           <!-- YouTube Audio Extractor Sub-panel -->
           <div class="ingest-extractor is-hidden" id="ingestPaneYoutube">
             <div class="yt-row">
-              <input
-                type="url"
+              <textarea
                 id="ytUrlInput"
-                class="input-control yt-url-input"
-                placeholder="YouTube ভিডিওর লিংক পেস্ট করুন (যেমন: https://www.youtube.com/watch?v=...)"
-              />
+                class="textarea-control yt-url-input"
+                rows="2"
+                placeholder="এক বা একাধিক YouTube লিংক পেস্ট করুন (প্রতি লাইনে একটি লিংক)..."
+              ></textarea>
               <select id="ytModeSelect" class="input-control yt-opt-select" aria-label="এক্সট্রাক্ট মোড">
                 <option value="audio_whisper" selected>সাউন্ড থেকে বাংলা (Whisper AI)</option>
                 <option value="subtitles">YouTube বাংলা সাবটাইটেল (দ্রুত)</option>
@@ -602,6 +613,7 @@
                 type="file"
                 id="audioFileInput"
                 class="input-control yt-url-input"
+                multiple
                 accept=".mp3,.m4a,.wav,.ogg,.webm,.flac,.aac,.opus"
               />
               <select id="audioWhisperModelSelect" class="input-control yt-model-select" aria-label="Whisper মডেল">
@@ -642,7 +654,7 @@
 
           <div class="field-group" style="margin-top: 12px;">
             <div class="field-header">
-              <label class="field-label" for="trainStoryTextBox">বাংলা গল্পের টেক্সট (একাধিক গল্প আলাদা করতে মাঝে === লিখুন)</label>
+              <label class="field-label" for="trainStoryTextBox">বাংলা বা Banglish গল্পের টেক্সট (একাধিক গল্প আলাদা করতে মাঝে === লিখুন)</label>
               <span class="field-hint" id="trainStoryWordCount">০ শব্দ</span>
             </div>
             <textarea
@@ -674,6 +686,15 @@
 
             <div class="train-form">
               <div class="field-group">
+                <label class="field-label">ট্রেইনিং স্পিড মোড (GTX 1650)</label>
+                <div class="segmented" id="trainSpeedTabs" role="radiogroup">
+                  <button class="seg-btn is-active" data-speed="turbo" type="button">টার্বো (৪–৬x ফাস্ট)</button>
+                  <button class="seg-btn" data-speed="balanced" type="button">ব্যালেন্সড</button>
+                  <button class="seg-btn" data-speed="deep" type="button">ডিপ (৭ লেয়ার)</button>
+                </div>
+              </div>
+
+              <div class="field-group">
                 <label class="field-label" for="trainAdapterName">অ্যাডাপ্টারের নাম (outputs/ ফোল্ডারে সেভ হবে)</label>
                 <input
                   type="text"
@@ -690,21 +711,29 @@
                   type="text"
                   id="trainBaseModel"
                   class="input-control"
-                  value="Qwen/Qwen2.5-0.5B"
+                  value="Qwen/Qwen2.5-0.5B-Instruct"
                 />
                 <div class="preset-pills">
-                  <button class="preset-chip train-preset-chip" data-model="Qwen/Qwen2.5-0.5B" data-format="completion" type="button">Qwen2.5 0.5B Base (নিজের স্টাইল)</button>
-                  <button class="preset-chip train-preset-chip" data-model="Qwen/Qwen2.5-0.5B-Instruct" data-format="chat" type="button">Qwen2.5 0.5B Instruct (ক্যাশড)</button>
+                  <button class="preset-chip train-preset-chip" data-model="Qwen/Qwen2.5-0.5B-Instruct" data-format="chat" type="button">Qwen2.5 0.5B Instruct (ক্যাশড — সাথে সাথে শুরু)</button>
+                  <button class="preset-chip train-preset-chip" data-model="Qwen/Qwen2.5-0.5B" data-format="completion" type="button">Qwen2.5 0.5B Base (কাস্টম স্টাইল)</button>
                   <button class="preset-chip train-preset-chip" data-model="Qwen/Qwen3-0.6B" data-format="chat" type="button">Qwen3 0.6B</button>
                 </div>
               </div>
 
-              <div class="field-group">
-                <label class="field-label" for="trainPromptFormat">Prompt Format</label>
-                <select id="trainPromptFormat" class="input-control">
-                  <option value="completion" selected>Completion — Base মডেলের জন্য (নিজের লেখার ধরণ শেখাতে সেরা)</option>
-                  <option value="chat">Chat — Instruct মডেলের জন্য</option>
-                </select>
+              <div class="field-row-two">
+                <div class="field-group">
+                  <label class="field-label" for="trainPromptFormat">Prompt Format</label>
+                  <select id="trainPromptFormat" class="input-control">
+                    <option value="chat" selected>Chat (Instruct মডেল)</option>
+                    <option value="completion">Completion (Base মডেল)</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="trainCategoryFilter">ক্যাটাগরি ফিল্টার</label>
+                  <select id="trainCategoryFilter" class="input-control">
+                    <option value="">সব ক্যাটাগরি একসাথে</option>
+                  </select>
+                </div>
               </div>
 
               <div class="train-hp-grid">
@@ -715,16 +744,17 @@
                 <div class="field-group">
                   <label class="field-label" for="trainSeqLen">Max Tokens</label>
                   <select id="trainSeqLen" class="input-control">
-                    <option value="512">512 (সবচেয়ে কম VRAM)</option>
-                    <option value="768" selected>768 (GTX 1650 প্রস্তাবিত)</option>
-                    <option value="1024">1024 (লম্বা গল্প)</option>
+                    <option value="384">384 (অতি দ্রুত)</option>
+                    <option value="512" selected>512 (টার্বো — দ্রুত ও সেরা)</option>
+                    <option value="768">768 (লম্বা গল্প)</option>
+                    <option value="1024">1024 (সবচেয়ে লম্বা)</option>
                   </select>
                 </div>
                 <div class="field-group">
                   <label class="field-label" for="trainLoraR">LoRA Rank (r)</label>
                   <select id="trainLoraR" class="input-control">
-                    <option value="8">8 (হালকা)</option>
-                    <option value="16" selected>16 (সুষম)</option>
+                    <option value="8" selected>8 (টার্বো — ফাস্ট)</option>
+                    <option value="16">16 (সুষম)</option>
                     <option value="32">32 (গভীর শেখা)</option>
                   </select>
                 </div>
@@ -732,17 +762,17 @@
                   <label class="field-label" for="trainLr">Learning Rate</label>
                   <select id="trainLr" class="input-control">
                     <option value="0.0001">1e-4 (ধীর ও স্থির)</option>
-                    <option value="0.0002" selected>2e-4 (প্রস্তাবিত)</option>
-                    <option value="0.0003">3e-4 (দ্রুত)</option>
+                    <option value="0.0002">2e-4 (সুষম)</option>
+                    <option value="0.0003" selected>3e-4 (টার্বো — দ্রুত শেখা)</option>
                     <option value="0.0005">5e-4 (শক্তিশালী)</option>
                   </select>
                 </div>
                 <div class="field-group">
                   <label class="field-label" for="trainGradAccum">Grad Accum</label>
                   <select id="trainGradAccum" class="input-control">
-                    <option value="4">4</option>
-                    <option value="8" selected>8 (GTX 1650 প্রস্তাবিত)</option>
-                    <option value="16">16</option>
+                    <option value="2" selected>2 (টার্বো — ফাস্ট)</option>
+                    <option value="4">4 (ব্যালেন্সড)</option>
+                    <option value="8">8 (ডিপ)</option>
                   </select>
                 </div>
                 <div class="field-group">
@@ -758,13 +788,31 @@
                 </label>
                 <label class="checkbox-label">
                   <input type="checkbox" id="trainSmokeTestChk" />
-                  <span>দ্রুত ৫-ধাপের টেস্ট রান (Smoke Test — সেটিংস যাচাই করতে)</span>
+                  <span>দ্রুত ৫-ধাপের টেস্ট রান (Smoke Test)</span>
                 </label>
               </div>
 
               <div class="train-btn-row">
-                <button class="btn-primary" id="startTrainBtn" type="button">ট্রেইনিং শুরু করুন</button>
+                <button class="btn-primary" id="startTrainBtn" type="button">এখনই ট্রেইন শুরু করুন</button>
+                <button class="btn-secondary" id="addToQueueBtn" type="button">+ কিউতে যোগ করুন</button>
                 <button class="btn-danger is-hidden" id="stopTrainBtn" type="button">ট্রেইনিং থামান</button>
+              </div>
+
+              <!-- Multi-Train Batch Queue Box -->
+              <div class="queue-box">
+                <div class="field-header" style="margin-bottom: 8px; flex-wrap: wrap;">
+                  <strong class="field-label">মাল্টি-ট্রেইন কিউ (<span id="queueCountSpan">০</span>)</strong>
+                  <div class="train-top-actions">
+                    <button class="text-action accent-link" id="queueAllCategoriesBtn" type="button">+ সব ক্যাটাগরি কিউ করুন</button>
+                    <button class="text-action" id="clearQueueBtn" type="button">খালি করুন</button>
+                  </div>
+                </div>
+                <div class="queue-list" id="trainQueueList">
+                  <div class="queue-empty">একাধিক মডেল বা ক্যাটাগরি একসাথে ট্রেইন করতে "+ কিউতে যোগ করুন" চাপুন।</div>
+                </div>
+                <button class="btn-primary btn-sm is-hidden" id="runQueueBtn" type="button" style="width: 100%; margin-top: 8px;">
+                  কিউয়ের সবগুলো একসাথে ট্রেইন করুন
+                </button>
               </div>
             </div>
           </section>
@@ -793,7 +841,7 @@
             </div>
             <div class="eta-line" id="trainEtaLine"></div>
 
-            <div class="train-metrics-mini">
+            <div class="train-metrics-mini train-metrics-five">
               <div class="mini-stat">
                 <span>ধাপ (Step)</span>
                 <strong id="trainStepVal">০ / ০</strong>
@@ -803,12 +851,16 @@
                 <strong id="trainLossVal">—</strong>
               </div>
               <div class="mini-stat">
-                <span>Eval Loss</span>
-                <strong id="trainEvalLossVal">—</strong>
+                <span>বাকি সময় (ETA)</span>
+                <strong id="trainEtaCardVal" class="eta-highlight">—</strong>
               </div>
               <div class="mini-stat">
-                <span>সময়</span>
+                <span>অতিবাহিত সময়</span>
                 <strong id="trainElapsedVal">০ সে.</strong>
+              </div>
+              <div class="mini-stat">
+                <span>Eval Loss</span>
+                <strong id="trainEvalLossVal">—</strong>
               </div>
             </div>
 
@@ -953,6 +1005,6 @@
   <!-- Toast Stack -->
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=9"></script>
+  <script src="/static/app.js?v=11"></script>
 </body>
 </html>
