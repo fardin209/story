@@ -434,3 +434,125 @@ def add_raw_bangla_story(
         "word_count": words,
         "bangla_ratio": round(bn_ratio, 3),
     }
+
+
+def split_bangla_story_chunks(
+    text: str,
+    target_words: int = 450,
+    min_chunk_words: int = 80,
+) -> list[str]:
+    """Split a long Bangla transcript/story on sentence boundaries into training-sized chunks."""
+    cleaned = clean_story_text(text)
+    if not cleaned:
+        return []
+    if count_words(cleaned) <= int(target_words * 1.35):
+        return [cleaned]
+
+    # Split preserving Bangla dari (।), ?, ! and paragraph breaks
+    raw_sentences = [
+        s.strip()
+        for s in re.split(r"(?<=[।?!])\s+|\n{2,}", cleaned)
+        if s.strip()
+    ]
+    if not raw_sentences:
+        return [cleaned]
+
+    chunks: list[str] = []
+    current: list[str] = []
+    current_words = 0
+
+    for sent in raw_sentences:
+        sent_words = count_words(sent)
+        if current and current_words + sent_words > target_words:
+            chunks.append(" ".join(current).strip())
+            current = [sent]
+            current_words = sent_words
+        else:
+            current.append(sent)
+            current_words += sent_words
+
+    if current:
+        tail = " ".join(current).strip()
+        if chunks and count_words(tail) < min_chunk_words:
+            chunks[-1] = f"{chunks[-1]}\n\n{tail}".strip()
+        else:
+            chunks.append(tail)
+
+    return chunks
+
+
+def add_bulk_bangla_stories(
+    category: str,
+    raw_text: str,
+    title: str = "",
+    tone: str = "",
+    tags: str = "",
+    premise: str = "",
+    split_long: bool = False,
+    target_chunk_words: int = 450,
+    raw_dir: Path | None = None,
+    min_words: int = 40,
+    min_bangla_ratio: float = 0.60,
+) -> dict[str, Any]:
+    """Ingest one or multiple Bangla stories (separated by '===') into data/raw/<category>/."""
+    from story_ai.formatting import to_bangla_digits
+
+    normalized = clean_story_text(raw_text)
+    if not normalized:
+        raise ValueError("গল্পের লেখা ফাঁকা রাখা যাবে না।")
+
+    # Split multiple stories delimited by a line containing ===
+    raw_parts = [p.strip() for p in re.split(r"\n\s*={3,}\s*\n", normalized) if p.strip()]
+    if not raw_parts:
+        raw_parts = [normalized]
+
+    expanded: list[tuple[str, str]] = []
+    base_title = normalize_bangla_unicode(title).strip()
+
+    for idx, part in enumerate(raw_parts, start=1):
+        part_title = base_title
+        if len(raw_parts) > 1 and base_title:
+            part_title = f"{base_title} (গল্প {to_bangla_digits(idx)})"
+
+        if split_long:
+            sub_chunks = split_bangla_story_chunks(part, target_words=target_chunk_words)
+            for c_idx, chunk in enumerate(sub_chunks, start=1):
+                c_title = (
+                    f"{part_title} — পর্ব {to_bangla_digits(c_idx)}"
+                    if (part_title and len(sub_chunks) > 1)
+                    else part_title
+                )
+                expanded.append((c_title, chunk))
+        else:
+            expanded.append((part_title, part))
+
+    saved_items: list[dict[str, Any]] = []
+    errors: list[str] = []
+
+    for idx, (item_title, item_body) in enumerate(expanded, start=1):
+        try:
+            saved = add_raw_bangla_story(
+                category=category,
+                story=item_body,
+                title=item_title,
+                tone=tone,
+                tags=tags,
+                premise=premise if len(expanded) == 1 else "",
+                raw_dir=raw_dir,
+                min_words=min_words,
+                min_bangla_ratio=min_bangla_ratio,
+            )
+            saved_items.append(saved)
+        except ValueError as exc:
+            errors.append(f"অংশ {idx}: {exc}")
+
+    if not saved_items:
+        raise ValueError(errors[0] if errors else "কোনো বৈধ বাংলা গল্প সংরক্ষণ করা যায়নি।")
+
+    return {
+        "saved_count": len(saved_items),
+        "skipped_count": len(errors),
+        "total_words": sum(item["word_count"] for item in saved_items),
+        "files": saved_items,
+        "errors": errors,
+    }
