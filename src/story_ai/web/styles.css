@@ -1377,6 +1377,83 @@ input[type="range"] {
   }
 }
 
+/* ==================== STORY INGEST HUB (TEXT / YOUTUBE / AUDIO) ==================== */
+.ingest-hub {
+  margin-bottom: 18px;
+}
+
+.ingest-tabs {
+  min-width: 320px;
+}
+
+.ingest-extractor {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-canvas);
+  margin-bottom: 14px;
+}
+
+.yt-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.yt-url-input {
+  flex: 1;
+  min-width: 240px;
+}
+
+.yt-opt-select {
+  width: auto;
+  min-width: 190px;
+}
+
+.yt-model-select {
+  width: auto;
+  min-width: 165px;
+}
+
+.ingest-progress {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  margin-bottom: 14px;
+}
+
+.ingest-text-meta {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.train-story-textarea {
+  font-family: "Noto Serif Bengali", "Hind Siliguri", serif;
+  font-size: 1rem;
+  line-height: 1.8;
+  min-height: 160px;
+}
+
+.ingest-check-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+@media (max-width: 760px) {
+  .ingest-tabs {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .ingest-text-meta {
+    grid-template-columns: 1fr;
+  }
+}
+
 .story-editor {
   width: 100%;
   min-height: 58vh;

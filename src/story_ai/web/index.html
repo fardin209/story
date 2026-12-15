@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=7" />
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -527,7 +527,7 @@
           <div>
             <h1 class="page-heading">মডেল ট্রেইনিং স্টুডিও</h1>
             <p class="page-desc" id="trainHeaderDesc">
-              আপনার নিজের বাংলা ডেটাসেট দিয়ে এখানে থেকেই লোরা (LoRA) ট্রেইন করুন — ট্রেইন শুরুর আগে GPU মেমোরি স্বয়ংক্রিয়ভাবে খালি হবে।
+              সরাসরি বাংলা টেক্সট লিখে, YouTube ভিডিওর সাউন্ড থেকে অথবা অডিও ফাইল থেকে গল্প যোগ করে নিজের মতো LoRA ট্রেইন করুন।
             </p>
           </div>
           <div class="train-top-actions">
@@ -535,6 +535,116 @@
             <a class="toolbar-btn" href="/api/dataset/download/val" download="val.jsonl">val.jsonl (Colab)</a>
           </div>
         </div>
+
+        <!-- Unified Story Input Hub: Direct Text / YouTube Audio / Local Audio -->
+        <section class="panel-block ingest-hub">
+          <div class="field-header" style="margin-bottom: 14px; flex-wrap: wrap;">
+            <div>
+              <h2 class="panel-title" style="margin-bottom: 3px;">ট্রেইনিংয়ের জন্য বাংলা গল্প যোগ করুন</h2>
+              <p class="panel-note" style="margin: 0;">
+                টেক্সট পেস্ট করুন অথবা YouTube লিংক / অডিও ফাইল দিন — সাউন্ড থেকে অটোমেটিক বাংলা লেখা তৈরি হয়ে নিচের বক্সে চলে আসবে।
+              </p>
+            </div>
+            <div class="segmented ingest-tabs" id="ingestSourceTabs" role="tablist">
+              <button class="seg-btn is-active" data-source="text" type="button">টেক্সট বক্স</button>
+              <button class="seg-btn" data-source="youtube" type="button">YouTube লিংক</button>
+              <button class="seg-btn" data-source="audio" type="button">অডিও ফাইল</button>
+            </div>
+          </div>
+
+          <!-- YouTube Audio Extractor Sub-panel -->
+          <div class="ingest-extractor is-hidden" id="ingestPaneYoutube">
+            <div class="yt-row">
+              <input
+                type="url"
+                id="ytUrlInput"
+                class="input-control yt-url-input"
+                placeholder="YouTube ভিডিওর লিংক পেস্ট করুন (যেমন: https://www.youtube.com/watch?v=...)"
+              />
+              <select id="ytModeSelect" class="input-control yt-opt-select" aria-label="এক্সট্রাক্ট মোড">
+                <option value="audio_whisper" selected>সাউন্ড থেকে বাংলা (Whisper AI)</option>
+                <option value="subtitles">YouTube বাংলা সাবটাইটেল (দ্রুত)</option>
+              </select>
+              <select id="ytWhisperModelSelect" class="input-control yt-model-select" aria-label="Whisper মডেল">
+                <option value="base">Whisper Base (দ্রুত)</option>
+                <option value="small" selected>Whisper Small (প্রস্তাবিত)</option>
+                <option value="medium">Whisper Medium (সবচেয়ে নিখুঁত)</option>
+              </select>
+              <button class="btn-primary btn-sm" id="extractYoutubeBtn" type="button">সাউন্ড থেকে গল্প আনুন</button>
+            </div>
+          </div>
+
+          <!-- Local Audio Upload Sub-panel -->
+          <div class="ingest-extractor is-hidden" id="ingestPaneAudio">
+            <div class="yt-row">
+              <input
+                type="file"
+                id="audioFileInput"
+                class="input-control yt-url-input"
+                accept=".mp3,.m4a,.wav,.ogg,.webm,.flac,.aac,.opus"
+              />
+              <select id="audioWhisperModelSelect" class="input-control yt-model-select" aria-label="Whisper মডেল">
+                <option value="base">Whisper Base (দ্রুত)</option>
+                <option value="small" selected>Whisper Small (প্রস্তাবিত)</option>
+                <option value="medium">Whisper Medium (সবচেয়ে নিখুঁত)</option>
+              </select>
+              <button class="btn-primary btn-sm" id="extractAudioBtn" type="button">অডিও থেকে টেক্সট বানান</button>
+            </div>
+          </div>
+
+          <!-- Live Extraction Progress -->
+          <div class="ingest-progress is-hidden" id="ingestProgressBox">
+            <div class="progress-wrap" style="margin-bottom: 6px;">
+              <div class="progress-track">
+                <div class="progress-fill" id="ingestProgressFill" style="width: 0%;"></div>
+              </div>
+              <span class="progress-pct" id="ingestProgressPct">০%</span>
+            </div>
+            <div class="field-hint" id="ingestProgressMsg">প্রস্তুত করা হচ্ছে...</div>
+          </div>
+
+          <!-- Shared Direct Text Input / Extracted Transcript Review Box -->
+          <div class="ingest-text-meta">
+            <div class="field-group">
+              <label class="field-label" for="trainStoryCat">ক্যাটাগরি</label>
+              <input type="text" id="trainStoryCat" class="input-control" list="dsCategoryDatalist" placeholder="যেমন: রোমান্টিক গল্প" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="trainStoryTitle">শিরোনাম (ঐচ্ছিক)</label>
+              <input type="text" id="trainStoryTitle" class="input-control" placeholder="ইউটিউব থেকে নিলে অটো বসবে" />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="trainStoryTone">মেজাজ / টোন (ঐচ্ছিক)</label>
+              <input type="text" id="trainStoryTone" class="input-control" placeholder="যেমন: অন্তরঙ্গ ও আবেগঘন" />
+            </div>
+          </div>
+
+          <div class="field-group" style="margin-top: 12px;">
+            <div class="field-header">
+              <label class="field-label" for="trainStoryTextBox">বাংলা গল্পের টেক্সট (একাধিক গল্প আলাদা করতে মাঝে === লিখুন)</label>
+              <span class="field-hint" id="trainStoryWordCount">০ শব্দ</span>
+            </div>
+            <textarea
+              id="trainStoryTextBox"
+              class="textarea-control train-story-textarea"
+              rows="7"
+              placeholder="এখানে সরাসরি বাংলা গল্প পেস্ট করুন — অথবা উপরের YouTube লিংক / অডিও ফাইল থেকে সাউন্ড ট্রান্সক্রাইব করে এনে এখানে এডিট করুন..."
+            ></textarea>
+          </div>
+
+          <div class="ds-editor-footer">
+            <div class="ingest-check-group">
+              <label class="checkbox-label">
+                <input type="checkbox" id="trainSplitLongChk" checked />
+                <span>বড় গল্প হলে অটো ~৪৫০ শব্দের পর্বে ভাগ করে সেভ করো</span>
+              </label>
+            </div>
+            <div class="train-top-actions">
+              <button class="btn-secondary" id="saveTrainTextBtn" type="button">গল্প ডেটাসেটে সেভ করুন</button>
+              <button class="btn-primary" id="saveAndTrainBtn" type="button">সেভ করে ট্রেইনিং শুরু করুন</button>
+            </div>
+          </div>
+        </section>
 
         <div class="train-grid">
           <!-- Left: Custom Training Form -->
@@ -814,6 +924,6 @@
   <!-- Toast Stack -->
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=7"></script>
+  <script src="/static/app.js?v=8"></script>
 </body>
 </html>

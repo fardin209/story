@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -21,7 +21,7 @@ from story_ai.config import (
     RAW_DATA_DIR,
     SAMPLE_DATA_DIR,
 )
-from story_ai.dataset_utils import add_raw_bangla_story, prepare_training_files
+from story_ai.dataset_utils import add_bulk_bangla_stories, add_raw_bangla_story, prepare_training_files
 from story_ai.formatting import StoryRequest, clean_generated_text, count_words, normalize_tags
 from story_ai.generator import (
     BANGLA_STORY_STARTERS,
@@ -36,6 +36,7 @@ from story_ai.generator import (
     read_saved_story,
     save_story_markdown,
 )
+from story_ai.media_ingest import MediaIngestManager
 from story_ai.tts import BANGLA_VOICES, synthesize_bangla_mp3
 from story_ai.trainer_manager import (
     TrainJobConfig,
@@ -105,6 +106,24 @@ class AddDatasetStoryPayload(BaseModel):
     auto_prepare: bool = False
 
 
+class AddBulkStoriesPayload(BaseModel):
+    category: str
+    raw_text: str
+    title: str = ""
+    tone: str = ""
+    tags: str = ""
+    premise: str = ""
+    split_long: bool = True
+    target_chunk_words: int = Field(default=450, ge=120, le=2000)
+    auto_prepare: bool = True
+
+
+class YoutubeIngestPayload(BaseModel):
+    url: str
+    mode: str = Field(default="audio_whisper", pattern="^(audio_whisper|subtitles)$")
+    whisper_model: str = Field(default="small", pattern="^(tiny|base|small|medium)$")
+
+
 class StartTrainPayload(BaseModel):
     adapter_name: str = "my-bangla-lora"
     base_model: str = "Qwen/Qwen2.5-0.5B-Instruct"
@@ -128,7 +147,8 @@ def _has_real_files(directory: Path) -> bool:
 def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
     story_engine = engine or BanglaStoryEngine()
     trainer_mgr = TrainerManager()
-    app = FastAPI(title="কথামহল — StoryForge AI (Bangla Edition)", version="0.3.0")
+    ingest_mgr = MediaIngestManager()
+    app = FastAPI(title="কথামহল — StoryForge AI (Bangla Edition)", version="0.4.0")
 
     active_stop_lock = Lock()
     active_stop_event: dict[str, Event | None] = {"event": None}
@@ -179,6 +199,7 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
             ],
             "train_status": trainer_mgr.get_status(),
             "trained_adapters": list_trained_adapters_meta(),
+            "ingest_status": ingest_mgr.get_status(),
         }
 
     @app.get("/api/models/discover")
@@ -517,5 +538,75 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
             "train_status": status,
             "trained_adapters": list_trained_adapters_meta(),
         }
+
+    @app.post("/api/dataset/add-bulk")
+    async def add_bulk_dataset_stories(payload: AddBulkStoriesPayload) -> dict[str, Any]:
+        try:
+            saved = await asyncio.to_thread(
+                add_bulk_bangla_stories,
+                category=payload.category,
+                raw_text=payload.raw_text,
+                title=payload.title,
+                tone=payload.tone,
+                tags=payload.tags,
+                premise=payload.premise,
+                split_long=payload.split_long,
+                target_chunk_words=payload.target_chunk_words,
+            )
+            stats = None
+            if payload.auto_prepare:
+                stats = await asyncio.to_thread(
+                    prepare_training_files,
+                    input_path=RAW_DATA_DIR,
+                    output_dir=PROCESSED_DATA_DIR,
+                    min_words=40,
+                )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        return {
+            "ok": True,
+            "saved": saved,
+            "dataset_stats": stats or load_dataset_stats(),
+            "categories": load_available_categories(),
+            "tones": load_available_tones(),
+            "has_raw_files": True,
+        }
+
+    @app.get("/api/ingest/status")
+    async def get_ingest_status() -> dict[str, Any]:
+        return {"ingest_status": ingest_mgr.get_status()}
+
+    @app.post("/api/ingest/youtube")
+    async def start_youtube_ingest(payload: YoutubeIngestPayload) -> dict[str, Any]:
+        if payload.mode == "audio_whisper" and story_engine.backend is not None:
+            await asyncio.to_thread(story_engine.unload)
+        try:
+            status = ingest_mgr.start_youtube(
+                url=payload.url,
+                mode=payload.mode,
+                whisper_model=payload.whisper_model,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "ingest_status": status, "model": story_engine.get_status()}
+
+    @app.post("/api/ingest/audio")
+    async def start_audio_ingest(
+        file: UploadFile = File(...),
+        whisper_model: str = Form("small"),
+    ) -> dict[str, Any]:
+        if story_engine.backend is not None:
+            await asyncio.to_thread(story_engine.unload)
+        audio_bytes = await file.read()
+        try:
+            status = ingest_mgr.start_audio_file(
+                audio_bytes=audio_bytes,
+                filename=file.filename or "audio.mp3",
+                whisper_model=whisper_model,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "ingest_status": status, "model": story_engine.get_status()}
 
     return app

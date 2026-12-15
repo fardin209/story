@@ -97,6 +97,8 @@
     trainStatus: null,
     trainedAdapters: [],
     trainPollTimer: null,
+    ingestPollTimer: null,
+    ingestLastResultKey: "",
   };
 
   const el = {
@@ -209,6 +211,30 @@
     dsEditorWordCount: document.getElementById("dsEditorWordCount"),
     dsAutoPrepareChk: document.getElementById("dsAutoPrepareChk"),
     addDatasetStoryBtn: document.getElementById("addDatasetStoryBtn"),
+
+    // Train Studio — Story Ingest Hub (Text / YouTube / Audio)
+    ingestSourceTabs: document.querySelectorAll("#ingestSourceTabs .seg-btn"),
+    ingestPaneYoutube: document.getElementById("ingestPaneYoutube"),
+    ingestPaneAudio: document.getElementById("ingestPaneAudio"),
+    ytUrlInput: document.getElementById("ytUrlInput"),
+    ytModeSelect: document.getElementById("ytModeSelect"),
+    ytWhisperModelSelect: document.getElementById("ytWhisperModelSelect"),
+    extractYoutubeBtn: document.getElementById("extractYoutubeBtn"),
+    audioFileInput: document.getElementById("audioFileInput"),
+    audioWhisperModelSelect: document.getElementById("audioWhisperModelSelect"),
+    extractAudioBtn: document.getElementById("extractAudioBtn"),
+    ingestProgressBox: document.getElementById("ingestProgressBox"),
+    ingestProgressFill: document.getElementById("ingestProgressFill"),
+    ingestProgressPct: document.getElementById("ingestProgressPct"),
+    ingestProgressMsg: document.getElementById("ingestProgressMsg"),
+    trainStoryCat: document.getElementById("trainStoryCat"),
+    trainStoryTitle: document.getElementById("trainStoryTitle"),
+    trainStoryTone: document.getElementById("trainStoryTone"),
+    trainStoryTextBox: document.getElementById("trainStoryTextBox"),
+    trainStoryWordCount: document.getElementById("trainStoryWordCount"),
+    trainSplitLongChk: document.getElementById("trainSplitLongChk"),
+    saveTrainTextBtn: document.getElementById("saveTrainTextBtn"),
+    saveAndTrainBtn: document.getElementById("saveAndTrainBtn"),
 
     // Train Studio
     trainAdapterName: document.getElementById("trainAdapterName"),
@@ -1053,6 +1079,9 @@
     if (!el.dsCatInput.value && state.categories[0]) {
       el.dsCatInput.value = state.categories[0];
     }
+    if (!el.trainStoryCat.value && state.categories[0]) {
+      el.trainStoryCat.value = state.categories[0];
+    }
   }
 
   /* ==================== TRAIN STUDIO ==================== */
@@ -1177,6 +1206,7 @@
       state.trainedAdapters = data.trained_adapters || [];
       renderTrainStatus();
       renderTrainedAdapters();
+      if (data.ingest_status) renderIngestStatus(data.ingest_status);
       if (data.adapters) populateDiscoveredModels(data.adapters, undefined);
       if (prevStatus === "running" && state.trainStatus.status === "completed") {
         showToast("ট্রেইনিং সম্পন্ন হয়েছে! এখন নতুন মডেলটি লোড করে গল্প লিখুন।");
@@ -1193,6 +1223,122 @@
     if (state.trainPollTimer) {
       clearInterval(state.trainPollTimer);
       state.trainPollTimer = null;
+    }
+  }
+
+  /* ==================== YOUTUBE / AUDIO / BULK TEXT INGEST ==================== */
+  function updateTrainStoryWordCount() {
+    const words = countBanglaWords(el.trainStoryTextBox.value);
+    el.trainStoryWordCount.textContent = `${toBn(words)} শব্দ`;
+  }
+
+  function renderIngestStatus(info) {
+    if (!info || info.status === "idle") {
+      el.ingestProgressBox.classList.add("is-hidden");
+      stopIngestPolling();
+      return;
+    }
+    const isRunning = info.status === "running";
+    el.ingestProgressBox.classList.remove("is-hidden");
+    el.extractYoutubeBtn.disabled = isRunning;
+    el.extractAudioBtn.disabled = isRunning;
+
+    const pct = Number(info.percent || 0);
+    el.ingestProgressFill.style.width = `${pct}%`;
+    el.ingestProgressPct.textContent = `${toBn(pct)}%`;
+    el.ingestProgressMsg.textContent = info.message || "";
+
+    if (isRunning) {
+      startIngestPolling();
+      return;
+    }
+
+    stopIngestPolling();
+    if (info.status === "completed" && info.result) {
+      const key = `${info.result.title || ""}:${info.result.word_count || 0}`;
+      if (key !== state.ingestLastResultKey) {
+        state.ingestLastResultKey = key;
+        if (info.result.title && !el.trainStoryTitle.value.trim()) {
+          el.trainStoryTitle.value = info.result.title;
+        }
+        el.trainStoryTextBox.value = info.result.text || "";
+        updateTrainStoryWordCount();
+        showToast(`অডিও থেকে ${toBn(info.result.word_count || 0)} বাংলা শব্দ এসেছে — নিচে দেখে সেভ করুন!`);
+      }
+    } else if (info.status === "failed" && info.error) {
+      showToast(info.error, true);
+    }
+  }
+
+  async function pollIngestStatus() {
+    try {
+      const res = await fetch("/api/ingest/status");
+      if (!res.ok) return;
+      const data = await res.json();
+      renderIngestStatus(data.ingest_status);
+    } catch (_) {}
+  }
+
+  function startIngestPolling() {
+    if (state.ingestPollTimer) return;
+    state.ingestPollTimer = setInterval(pollIngestStatus, 1800);
+  }
+
+  function stopIngestPolling() {
+    if (state.ingestPollTimer) {
+      clearInterval(state.ingestPollTimer);
+      state.ingestPollTimer = null;
+    }
+  }
+
+  async function saveTrainHubStories() {
+    const category = el.trainStoryCat.value.trim();
+    const rawText = el.trainStoryTextBox.value.trim();
+    if (!category || !rawText) {
+      showToast("আগে ক্যাটাগরি এবং বাংলা গল্পের টেক্সট দিন", true);
+      return false;
+    }
+
+    el.saveTrainTextBtn.disabled = true;
+    el.saveAndTrainBtn.disabled = true;
+    try {
+      const res = await fetch("/api/dataset/add-bulk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          category,
+          raw_text: rawText,
+          title: el.trainStoryTitle.value.trim(),
+          tone: el.trainStoryTone.value.trim(),
+          split_long: el.trainSplitLongChk.checked,
+          target_chunk_words: 450,
+          auto_prepare: true,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "গল্প সংরক্ষণ করা যায়নি");
+
+      state.datasetStats = data.dataset_stats || state.datasetStats;
+      state.categories = data.categories || state.categories;
+      state.tones = data.tones || state.tones;
+      renderCategories();
+      renderTones();
+      renderDataset();
+      populateDatasetCategoryList();
+
+      el.trainStoryTextBox.value = "";
+      el.trainStoryTitle.value = "";
+      updateTrainStoryWordCount();
+      showToast(
+        `${toBn(data.saved.saved_count)}টি গল্প (${toBn(data.saved.total_words)} শব্দ) ডেটাসেটে সেভ ও প্রস্তুত হয়েছে!`
+      );
+      return true;
+    } catch (err) {
+      showToast(err.message, true);
+      return false;
+    } finally {
+      el.saveTrainTextBtn.disabled = false;
+      el.saveAndTrainBtn.disabled = false;
     }
   }
 
@@ -1250,6 +1396,7 @@
       populateDatasetCategoryList();
       renderTrainStatus();
       renderTrainedAdapters();
+      if (data.ingest_status) renderIngestStatus(data.ingest_status);
     } catch (err) {
       showToast("সার্ভারের সাথে সংযোগ স্থাপন করা যায়নি", true);
     }
@@ -1554,6 +1701,90 @@
     });
   });
 
+  // Story Ingest Hub Events (Text / YouTube / Audio)
+  el.ingestSourceTabs.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const src = btn.dataset.source;
+      el.ingestSourceTabs.forEach((b) => b.classList.toggle("is-active", b === btn));
+      el.ingestPaneYoutube.classList.toggle("is-hidden", src !== "youtube");
+      el.ingestPaneAudio.classList.toggle("is-hidden", src !== "audio");
+    });
+  });
+
+  el.ytModeSelect.addEventListener("change", () => {
+    el.ytWhisperModelSelect.classList.toggle("is-hidden", el.ytModeSelect.value === "subtitles");
+  });
+
+  el.trainStoryTextBox.addEventListener("input", updateTrainStoryWordCount);
+
+  el.extractYoutubeBtn.addEventListener("click", async () => {
+    const url = el.ytUrlInput.value.trim();
+    if (!url) {
+      showToast("একটি YouTube লিংক পেস্ট করুন", true);
+      return;
+    }
+    state.ingestLastResultKey = "";
+    el.extractYoutubeBtn.disabled = true;
+    try {
+      const res = await fetch("/api/ingest/youtube", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url,
+          mode: el.ytModeSelect.value,
+          whisper_model: el.ytWhisperModelSelect.value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "YouTube থেকে অডিও আনা যায়নি");
+      if (data.model) {
+        state.model = data.model;
+        updateModelStatusUI();
+      }
+      renderIngestStatus(data.ingest_status);
+      showToast("YouTube অডিও প্রসেসিং শুরু হয়েছে...");
+    } catch (err) {
+      showToast(err.message, true);
+      el.extractYoutubeBtn.disabled = false;
+    }
+  });
+
+  el.extractAudioBtn.addEventListener("click", async () => {
+    const file = el.audioFileInput.files && el.audioFileInput.files[0];
+    if (!file) {
+      showToast("আগে একটি অডিও ফাইল নির্বাচন করুন (.mp3, .m4a, .wav)", true);
+      return;
+    }
+    state.ingestLastResultKey = "";
+    el.extractAudioBtn.disabled = true;
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("whisper_model", el.audioWhisperModelSelect.value);
+      const res = await fetch("/api/ingest/audio", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "অডিও ফাইল ট্রান্সক্রাইব করা যায়নি");
+      if (data.model) {
+        state.model = data.model;
+        updateModelStatusUI();
+      }
+      renderIngestStatus(data.ingest_status);
+      showToast("অডিও থেকে বাংলা টেক্সট তৈরি শুরু হয়েছে...");
+    } catch (err) {
+      showToast(err.message, true);
+      el.extractAudioBtn.disabled = false;
+    }
+  });
+
+  el.saveTrainTextBtn.addEventListener("click", saveTrainHubStories);
+
+  el.saveAndTrainBtn.addEventListener("click", async () => {
+    const ok = await saveTrainHubStories();
+    if (ok) {
+      el.startTrainBtn.click();
+    }
+  });
+
   // Train Studio Events
   document.querySelectorAll(".train-preset-chip").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1611,6 +1842,7 @@
       state.trainedAdapters = data.trained_adapters || state.trainedAdapters;
       renderTrainStatus();
       renderTrainedAdapters();
+      if (data.ingest_status) renderIngestStatus(data.ingest_status);
       showToast("ট্রেইনিং থামানো হয়েছে");
     } catch (_) {}
   });
