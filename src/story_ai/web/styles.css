@@ -1605,6 +1605,32 @@ input[type="range"] {
   color: var(--brass) !important;
 }
 
+.bangla-lock-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(90, 166, 128, 0.35);
+  background: rgba(90, 166, 128, 0.1);
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.bangla-lock-pill strong {
+  color: var(--success);
+  font-weight: 600;
+}
+
+.bangla-lock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success);
+  flex-shrink: 0;
+}
+
 .queue-box {
   padding: 12px 14px;
   border-radius: 10px;

@@ -130,7 +130,6 @@
     toneChips: document.getElementById("toneChips"),
     lengthSegments: document.getElementById("lengthSegments"),
     lengthHint: document.getElementById("lengthHint"),
-    outputScriptTabs: document.querySelectorAll("#outputScriptTabs .seg-btn"),
     inspireBtn: document.getElementById("inspireBtn"),
     premiseInput: document.getElementById("premiseInput"),
     tagsInput: document.getElementById("tagsInput"),
@@ -1559,14 +1558,6 @@
       e.preventDefault();
       addCustomCategory();
     }
-  });
-
-  // Output Script Toggle (Bangla / Banglish)
-  el.outputScriptTabs.forEach((btn) => {
-    btn.addEventListener("click", () => {
-      state.outputScript = btn.dataset.script || "bangla";
-      el.outputScriptTabs.forEach((b) => b.classList.toggle("is-active", b === btn));
-    });
   });
 
   // Inspire Me

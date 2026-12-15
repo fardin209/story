@@ -10,7 +10,7 @@
     href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Noto+Serif+Bengali:wght@400;500;600;700&display=swap"
     rel="stylesheet"
   />
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
   <div class="app-shell" id="appShell">
@@ -128,14 +128,11 @@
               <div class="segmented" id="lengthSegments" role="radiogroup" aria-label="গল্পের দৈর্ঘ্য"></div>
             </section>
 
-            <!-- Output Script Selector (Bangla / Banglish) -->
+            <!-- Strict Bangla-Only Output Indicator -->
             <section class="field-group">
-              <div class="field-header">
-                <label class="field-label">গল্পের ভাষা (প্রম্পট বাংলা বা Banglish দুটোই বুঝবে)</label>
-              </div>
-              <div class="segmented segmented-two" id="outputScriptTabs" role="radiogroup" aria-label="গল্পের লিপি">
-                <button class="seg-btn is-active" data-script="bangla" type="button">বাংলা লিপি</button>
-                <button class="seg-btn" data-script="banglish" type="button">Banglish</button>
+              <div class="bangla-lock-pill" title="ডিকোডার লেভেলে বাংলা ছাড়া অন্য সব ভাষা (ইংরেজি, চাইনিজ, হিন্দি) ব্লক করা আছে">
+                <span class="bangla-lock-dot" aria-hidden="true"></span>
+                <span><strong>শুধু বাংলা লিপি লকড</strong> — প্রম্পট বাংলা বা Banglish দিলে শুধু বাংলাতেই গল্প হবে</span>
               </div>
             </section>
 
@@ -1005,6 +1002,6 @@
   <!-- Toast Stack -->
   <div class="toast-region" id="toastRegion" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

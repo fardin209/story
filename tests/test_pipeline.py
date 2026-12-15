@@ -466,6 +466,55 @@ class TestProjectIntegrity(unittest.TestCase):
         self.assertIn("প্রথম লাইন লেখা হলো।", body)
         self.assertIn("event: done", body)
 
+    def test_strict_bangla_dfa_blocks_non_bangla_scripts(self) -> None:
+        from story_ai.bangla_constraint import (
+            build_bangla_dfa_table,
+            is_valid_strict_bangla_bytes,
+            strip_non_bangla_script,
+        )
+
+        # Pure Bangla prose with conjuncts, Bengali digits, Dari, quotes, and Markdown must pass
+        valid_bangla = "# বৃষ্টির সন্ধ্যা\n\n“রাফি ও নিহা ২০২৬ সালে পুরোনো ক্যাফেতে বসে চা খাচ্ছিল।” — শেষ॥"
+        self.assertEqual(is_valid_strict_bangla_bytes(valid_bangla.encode("utf-8")), 0)
+
+        # Non-Bangla scripts and Latin letters must be rejected at byte level
+        for bad in ["Hello", "你好世界", "नमस्ते", "مرحبا", "Привет", "বাংলা English মিশ্রণ", "story 123"]:
+            self.assertEqual(is_valid_strict_bangla_bytes(bad.encode("utf-8")), -1, msg=f"Should reject: {bad}")
+
+        # Verify DFA table compilation on a SentencePiece-style dummy tokenizer
+        class DummySP:
+            eos_token_id = 0
+            all_special_ids = [0]
+
+            def __len__(self) -> int:
+                return 7
+
+            def get_vocab(self) -> dict[str, int]:
+                return {
+                    "<eos>": 0,
+                    "▁বাংলা": 1,
+                    "▁গল্প।": 2,
+                    "▁Hello": 3,
+                    "你好": 4,
+                    "नमस्ते": 5,
+                    "\n": 6,
+                }
+
+        table = build_bangla_dfa_table(DummySP())
+        self.assertTrue(table.allowed[0][0])   # EOS
+        self.assertTrue(table.allowed[0][1])   # বাংলা
+        self.assertTrue(table.allowed[0][2])   # গল্প।
+        self.assertFalse(table.allowed[0][3])  # English blocked
+        self.assertFalse(table.allowed[0][4])  # Chinese blocked
+        self.assertFalse(table.allowed[0][5])  # Hindi blocked
+        self.assertTrue(table.allowed[0][6])   # newline
+
+        # External backend fallback filter
+        self.assertEqual(
+            strip_non_bangla_script("বৃষ্টির Hello সন্ধ্যা 你好 নামাস্তে नमस्ते।"),
+            "বৃষ্টির  সন্ধ্যা  নামাস্তে ।",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
