@@ -18,6 +18,12 @@ from typing import Any, Iterator
 import urllib.error
 import urllib.request
 
+from story_ai.bangla_constraint import (
+    BanglaDFATable,
+    build_bangla_dfa_table,
+    create_bangla_logits_processor,
+    strip_non_bangla_script,
+)
 from story_ai.config import (
     BANGLISH_OUTPUT_SYSTEM_PROMPT,
     DEFAULT_CATEGORIES,
@@ -301,6 +307,7 @@ class BanglaStoryEngine:
         # Transformers state
         self._hf_model: Any = None
         self._hf_tokenizer: Any = None
+        self._bangla_dfa_table: BanglaDFATable | None = None
 
         # GGUF state
         self._llama: Any = None
@@ -345,6 +352,7 @@ class BanglaStoryEngine:
         """Release currently loaded model weights from memory/VRAM."""
         self._hf_model = None
         self._hf_tokenizer = None
+        self._bangla_dfa_table = None
         self._llama = None
         self.backend = None
         self.model_label = "কোনো মডেল লোড করা হয়নি"
@@ -581,7 +589,12 @@ class BanglaStoryEngine:
         chapter_number: int = 0,
     ) -> Iterator[str]:
         import torch
-        from transformers import StoppingCriteria, StoppingCriteriaList, TextIteratorStreamer
+        from transformers import (
+            LogitsProcessorList,
+            StoppingCriteria,
+            StoppingCriteriaList,
+            TextIteratorStreamer,
+        )
 
         if gen_cfg.seed >= 0:
             torch.manual_seed(gen_cfg.seed)
@@ -616,6 +629,16 @@ class BanglaStoryEngine:
             "eos_token_id": eos_ids,
             "pad_token_id": tokenizer.pad_token_id,
         }
+
+        # Strict Bangla-only token-level lock: mathematically blocks English/Chinese/Hindi/other scripts
+        strict_bangla = (req.output_script or "bangla").lower() != "banglish"
+        if strict_bangla:
+            if self._bangla_dfa_table is None:
+                model_vocab = getattr(getattr(model, "config", None), "vocab_size", None)
+                self._bangla_dfa_table = build_bangla_dfa_table(tokenizer, vocab_size=model_vocab)
+            gen_kwargs["logits_processor"] = LogitsProcessorList(
+                [create_bangla_logits_processor(self._bangla_dfa_table, model.device)]
+            )
 
         if stop_event is not None:
             class _EventStopper(StoppingCriteria):
@@ -672,12 +695,15 @@ class BanglaStoryEngine:
         if gen_cfg.seed >= 0:
             kwargs["seed"] = int(gen_cfg.seed)
 
+        strict_bangla = (req.output_script or "bangla").lower() != "banglish"
         for event in self._llama.create_chat_completion(**kwargs):
             if stop_event is not None and stop_event.is_set():
                 break
             delta = event.get("choices", [{}])[0].get("delta", {}).get("content", "")
             if delta:
                 cleaned_piece = delta.replace("<|end_of_story|>", "")
+                if strict_bangla:
+                    cleaned_piece = strip_non_bangla_script(cleaned_piece)
                 if cleaned_piece:
                     yield cleaned_piece
 
@@ -718,6 +744,7 @@ class BanglaStoryEngine:
             method="POST",
         )
 
+        strict_bangla = (req.output_script or "bangla").lower() != "banglish"
         try:
             with urllib.request.urlopen(http_req, timeout=180) as resp:
                 for raw_line in resp:
@@ -730,6 +757,8 @@ class BanglaStoryEngine:
                     piece = data.get("message", {}).get("content", "")
                     if piece:
                         cleaned_piece = piece.replace("<|end_of_story|>", "")
+                        if strict_bangla:
+                            cleaned_piece = strip_non_bangla_script(cleaned_piece)
                         if cleaned_piece:
                             yield cleaned_piece
         except urllib.error.URLError as exc:
