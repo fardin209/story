@@ -43,6 +43,7 @@ from story_ai.formatting import (
     to_bangla_digits,
 )
 from story_ai.generator import read_saved_story, save_story_markdown
+from story_ai.trainer_manager import sanitize_adapter_name
 from story_ai.tts import strip_markdown_for_speech
 
 
@@ -310,8 +311,21 @@ class TestProjectIntegrity(unittest.TestCase):
         bad_tts = client.post("/api/tts", json={"text": "   "})
         self.assertEqual(bad_tts.status_code, 400)
 
-        # Bootstrap exposes tts_voices
+        # Bootstrap exposes tts_voices and train_status
         self.assertGreaterEqual(len(data.get("tts_voices", [])), 2)
+        self.assertIn("train_status", data)
+        self.assertEqual(data["train_status"]["status"], "idle")
+
+        # Train status & dataset download endpoints
+        ts = client.get("/api/train/status")
+        self.assertEqual(ts.status_code, 200)
+        self.assertEqual(ts.json()["train_status"]["status"], "idle")
+        self.assertEqual(sanitize_adapter_name("my custom/lora!!"), "my-custom-lora")
+
+        bad_split = client.get("/api/dataset/download/secret")
+        self.assertEqual(bad_split.status_code, 400)
+        dl = client.get("/api/dataset/download/train")
+        self.assertEqual(dl.status_code, 200)
 
     def test_sse_delta_streaming_line_by_line(self) -> None:
         try:
