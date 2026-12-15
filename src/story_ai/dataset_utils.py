@@ -22,6 +22,7 @@ from story_ai.formatting import (
     count_words,
     format_chat_record,
     infer_length_bucket,
+    looks_like_banglish,
     normalize_bangla_unicode,
     normalize_category,
     normalize_length,
@@ -178,9 +179,10 @@ def validate_and_clean_records(
     min_words: int = 60,
     max_words: int = 12000,
     min_bangla_ratio: float = 0.60,
+    allow_banglish: bool = True,
     deduplicate: bool = True,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Clean, validate Bangla Unicode encoding, filter, and deduplicate story records.
+    """Clean, validate Bangla Unicode (and optionally Banglish), filter, and deduplicate stories.
 
     Returns (cleaned_records, report_dict).
     """
@@ -206,7 +208,8 @@ def validate_and_clean_records(
             continue
 
         bn_ratio = bangla_script_ratio(story_clean)
-        if bn_ratio < min_bangla_ratio:
+        is_banglish = allow_banglish and looks_like_banglish(story_clean)
+        if bn_ratio < min_bangla_ratio and not is_banglish:
             dropped_reasons["low_bangla_script_ratio"] += 1
             continue
 
@@ -377,8 +380,9 @@ def add_raw_bangla_story(
     raw_dir: Path | None = None,
     min_words: int = 40,
     min_bangla_ratio: float = 0.60,
+    allow_banglish: bool = True,
 ) -> dict[str, Any]:
-    """Validate and save a single Bangla story as a UTF-8 .txt file inside data/raw/<category>/."""
+    """Validate and save a single Bangla or Banglish story as UTF-8 .txt inside data/raw/<category>/."""
     from story_ai.config import RAW_DATA_DIR
 
     target_root = raw_dir or RAW_DATA_DIR
@@ -395,9 +399,10 @@ def add_raw_bangla_story(
         )
 
     bn_ratio = bangla_script_ratio(clean_body)
-    if bn_ratio < min_bangla_ratio:
+    is_banglish = allow_banglish and looks_like_banglish(clean_body)
+    if bn_ratio < min_bangla_ratio and not is_banglish:
         raise ValueError(
-            f"গল্পটিতে বাংলা অক্ষরের অনুপাত কম ({bn_ratio * 100:.0f}%) — কমপক্ষে {int(min_bangla_ratio * 100)}% ইউনিকোড বাংলা হতে হবে।"
+            f"গল্পটি ইউনিকোড বাংলা অথবা বাংলিশ হতে হবে (বর্তমান বাংলা অক্ষর {bn_ratio * 100:.0f}%)।"
         )
 
     words = count_words(clean_body)

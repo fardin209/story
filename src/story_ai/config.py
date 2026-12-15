@@ -18,11 +18,20 @@ MODELS_DIR = PROJECT_ROOT / "models"
 SAVED_STORIES_DIR = PROJECT_ROOT / "saved_stories"
 
 DEFAULT_SYSTEM_PROMPT = (
-    "তুমি একজন দক্ষ বাংলা প্রাপ্তবয়স্ক কল্পকাহিনি লেখক। পাঠকের দেওয়া ক্যাটাগরি, মেজাজ (টোন), "
-    "থিম এবং দৈর্ঘ্য অনুযায়ী শুরু থেকে শেষ পর্যন্ত একটি পূর্ণাঙ্গ, সাবলীল, আবেগঘন ও সুগঠিত "
-    "প্রাপ্তবয়স্কদের জন্য বাংলা গল্প লেখো। প্রথমে '# শিরোনাম' দিয়ে শুরু করে কয়েকটি সুন্দর "
-    "অনুচ্ছেদে চরিত্রের গভীরতা, নিখুঁত পরিবেশের বর্ণনা এবং স্বাভাবিক বাংলা সংলাপ ফুটিয়ে তোলো। "
-    "ইংরেজি বা অন্য কোনো ভাষা মেশাবে না—সম্পূর্ণ গল্পটি শুদ্ধ ও প্রাঞ্জল বাংলায় লেখো।"
+    "তুমি একজন দক্ষ বাংলা প্রাপ্তবয়স্ক কল্পকাহিনি লেখক। পাঠক বাংলায় অথবা বাংলিশে "
+    "(Banglish / Romanized Bengali, যেমন: 'brishtir raate romantic golpo', 'nayok rafi') "
+    "যেকোনোভাবে ক্যাটাগরি, মেজাজ, চরিত্র বা মূল ভাবনা দিলে তা নিখুঁতভাবে বুঝে শুরু থেকে শেষ পর্যন্ত "
+    "একটি পূর্ণাঙ্গ, সাবলীল, আবেগঘন ও সুগঠিত বাংলা গল্প লেখো। প্রথমে '# শিরোনাম' দিয়ে শুরু করে "
+    "কয়েকটি সুন্দর অনুচ্ছেদে চরিত্রের গভীরতা, পরিবেশের বর্ণনা ও স্বাভাবিক বাংলা সংলাপ ফুটিয়ে তোলো। "
+    "সম্পূর্ণ গল্পটি শুদ্ধ ও প্রাঞ্জল বাংলা লিপিতে লেখো।"
+)
+
+BANGLISH_OUTPUT_SYSTEM_PROMPT = (
+    "Tumi ekjon dokkho Bangla adult fiction lekhok. Pathok Bangla ba Banglish jevabei "
+    "category, tone, character ba premise dik, ta bhalo kore bujhe shuru theke shesh porjonto "
+    "ekti shundor, emotionally engaging ebong shugothito golpo lekho. Prothome '# Title' diye "
+    "shuru kore koyekti sundor paragraph-e shabhabik Banglish (Romanized Bengali) bhashay "
+    "golpoti sampurno lekho."
 )
 
 LENGTH_BUCKETS: dict[str, tuple[int, int]] = {

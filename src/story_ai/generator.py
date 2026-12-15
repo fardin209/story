@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 
 from story_ai.config import (
+    BANGLISH_OUTPUT_SYSTEM_PROMPT,
     DEFAULT_CATEGORIES,
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_TONES,
@@ -501,16 +502,21 @@ class BanglaStoryEngine:
         continuation_direction: str = "",
         chapter_number: int = 0,
     ) -> list[dict[str, str]]:
+        active_system = (
+            BANGLISH_OUTPUT_SYSTEM_PROMPT
+            if (req.output_script or "bangla").lower() == "banglish"
+            else self.system_prompt
+        )
         if existing_story.strip():
             return build_continuation_messages(
                 req=req,
                 existing_story=existing_story,
                 direction=continuation_direction,
-                system_prompt=self.system_prompt,
+                system_prompt=active_system,
                 chapter_number=chapter_number,
             )
         return [
-            {"role": "system", "content": self.system_prompt},
+            {"role": "system", "content": active_system},
             {"role": "user", "content": build_user_prompt(req)},
         ]
 

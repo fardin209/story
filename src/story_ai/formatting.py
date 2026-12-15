@@ -17,15 +17,71 @@ from story_ai.config import DEFAULT_SYSTEM_PROMPT, LENGTH_ALIASES, LENGTH_BUCKET
 BANGLA_WORD_RE = re.compile(r"[\u0980-\u09FF]+|[A-Za-z0-9]+")
 _BN_DIGIT_MAP = str.maketrans("0123456789", "০১২৩৪৫৬৭৮৯")
 
+BANGLISH_CATEGORY_ALIASES: dict[str, str] = {
+    "romantic": "রোমান্টিক গল্প",
+    "romantic golpo": "রোমান্টিক গল্প",
+    "romantic story": "রোমান্টিক গল্প",
+    "prem": "রোমান্টিক গল্প",
+    "valobasha": "রোমান্টিক গল্প",
+    "bhalobasha": "রোমান্টিক গল্প",
+    "thriller": "থ্রিলার ও রহস্য",
+    "rohossho": "থ্রিলার ও রহস্য",
+    "rohosho": "থ্রিলার ও রহস্য",
+    "mystery": "থ্রিলার ও রহস্য",
+    "horror": "ভৌতিক ও অতিপ্রাকৃত",
+    "bhoutik": "ভৌতিক ও অতিপ্রাকৃত",
+    "voutik": "ভৌতিক ও অতিপ্রাকৃত",
+    "bhoot": "ভৌতিক ও অতিপ্রাকৃত",
+    "vut": "ভৌতিক ও অতিপ্রাকৃত",
+    "samajik": "সামাজিক ও আবেগঘন",
+    "shamajik": "সামাজিক ও আবেগঘন",
+    "drama": "সামাজিক ও আবেগঘন",
+    "scifi": "কল্পবিজ্ঞান",
+    "sci-fi": "কল্পবিজ্ঞান",
+    "sci fi": "কল্পবিজ্ঞান",
+    "dark fantasy": "ডার্ক ফ্যান্টাসি",
+    "fantasy": "ডার্ক ফ্যান্টাসি",
+}
+
+BANGLISH_LEXICON: set[str] = {
+    "ami", "tumi", "apni", "amar", "tomar", "tamar", "amader", "tomader", "tader",
+    "amake", "tomake", "toke", "tini", "tara", "amra", "tomra", "golpo", "kotha",
+    "kintu", "tokhon", "jokhon", "ekhon", "akhon", "ekhono", "tarpor", "erpor",
+    "arekta", "ekta", "akta", "ekti", "dujon", "dujone", "sathe", "shathe",
+    "kache", "kachhe", "bhalobasha", "valobasha", "bhalobashi", "valobashi",
+    "mone", "moner", "chilo", "chhilo", "chilam", "chhilam", "hobe", "hoy", "hoye",
+    "holo", "hoyeche", "kore", "korte", "korlo", "korbe", "koreche", "bollo", "bollam",
+    "bolte", "dekhlo", "dekhe", "dekha", "bristi", "brishti", "brishtir", "raat",
+    "raate", "raater", "sondha", "shondha", "sondhay", "shokal", "bikal", "ekdin",
+    "akdin", "onek", "khub", "bhalo", "valo", "kharap", "shob", "kichu", "kisu",
+    "kono", "keno", "kno", "kivabe", "kothay", "jodi", "tobe", "aar", "ebong",
+    "nai", "nei", "ache", "achhe", "chole", "gelo", "ashlo", "eshe", "boshe", "bose",
+    "bari", "ghore", "ghor", "dhaka", "dhanmondi", "chokh", "chokhe", "haat", "haate",
+    "hasi", "hashi", "heshe", "kanna", "shopno", "sopno", "jibon", "manush", "meye",
+    "chele", "bondhu", "bochor", "purono", "theke", "niye", "diye", "shudhu", "sudhu",
+    "hothat", "hotath", "karon", "jeno", "emon", "temon", "rohossho", "chai", "shono",
+    "shune", "bujhe", "bujhte", "thake", "thakte", "dilo", "nilo", "parlo", "parina",
+}
+
 
 def to_bangla_digits(value: int | str) -> str:
     """Convert ASCII digits into Bengali numerals."""
     return str(value).translate(_BN_DIGIT_MAP)
 
 
+def looks_like_banglish(text: str) -> bool:
+    """Detect Romanized Bengali (Banglish) text based on common Bengali vocabulary."""
+    tokens = re.findall(r"[A-Za-z]+", (text or "").lower())
+    if len(tokens) < 4:
+        return False
+    matched = [tok for tok in tokens if tok in BANGLISH_LEXICON]
+    distinct_hits = len(set(matched))
+    return len(matched) >= 2 and distinct_hits >= 2 and (len(matched) / len(tokens)) >= 0.08
+
+
 @dataclass
 class StoryRequest:
-    """Structured prompt specification for generating or formatting a Bangla story."""
+    """Structured prompt specification for generating or formatting a Bangla/Banglish story."""
 
     category: str
     tone: str = ""
@@ -35,6 +91,7 @@ class StoryRequest:
     title: str = ""
     characters: str = ""
     setting: str = ""
+    output_script: str = "bangla"  # "bangla" (Bengali script) or "banglish" (Romanized)
 
 
 def normalize_bangla_unicode(text: str) -> str:
@@ -51,13 +108,15 @@ def count_words(text: str) -> int:
 
 
 def normalize_category(category: str) -> str:
-    """Normalize Bangla or English category names while preserving Bangla script."""
+    """Normalize Bangla, Banglish, or English category names cleanly."""
     cleaned = normalize_bangla_unicode(category)
     cleaned = re.sub(r"[_]+", " ", cleaned.strip())
     cleaned = re.sub(r"\s+", " ", cleaned)
     if not cleaned:
         return "সাধারণ গল্প"
-    # Apply Title Case only for pure ASCII category labels; leave Bangla script untouched
+    alias = BANGLISH_CATEGORY_ALIASES.get(cleaned.lower())
+    if alias:
+        return alias
     if cleaned.isascii():
         return cleaned.title()
     return cleaned
@@ -123,7 +182,16 @@ def build_user_prompt(req: StoryRequest) -> str:
         lines.append(f"মূল ভাবনা: {normalize_bangla_unicode(req.premise).strip()}")
     if req.title and req.title.strip():
         lines.append(f"প্রস্তাবিত শিরোনাম: {normalize_bangla_unicode(req.title).strip()}")
-    lines.append("নির্দেশনা পুনরাবৃত্তি না করে সরাসরি '# শিরোনাম' দিয়ে গল্পটি লেখা শুরু করো।")
+    if (req.output_script or "bangla").lower() == "banglish":
+        lines.append(
+            "Nirdeshona Bangla ba Banglish jevabei thakuk, puro golpoti shabhabik Banglish-e "
+            "(Romanized Bengali) '# Title' diye shuru kore lekho."
+        )
+    else:
+        lines.append(
+            "নির্দেশনা বাংলা বা বাংলিশ যেভাবেই দেওয়া থাকুক তা বুঝে নিয়ে, নির্দেশনা পুনরাবৃত্তি না করে "
+            "সরাসরি '# শিরোনাম' দিয়ে শুদ্ধ বাংলা লিপিতে গল্পটি লেখা শুরু করো।"
+        )
     return "\n".join(lines)
 
 
@@ -207,20 +275,36 @@ def build_continuation_messages(
     system_prompt: str = DEFAULT_SYSTEM_PROMPT,
     chapter_number: int = 0,
 ) -> list[dict[str, str]]:
-    """Build multi-turn chat messages to continue or add a new chapter to a Bangla story."""
+    """Build multi-turn chat messages to continue or add a new chapter to a Bangla/Banglish story."""
+    is_banglish_out = (req.output_script or "bangla").lower() == "banglish"
     if chapter_number >= 2:
         bn_chap = to_bangla_digits(chapter_number)
-        follow_up = (
-            f"গল্পটির পরবর্তী নতুন অধ্যায় লেখো। শুরুতেই '## অধ্যায় {bn_chap}' শিরোনাম দিয়ে "
-            "আগের চরিত্র, পটভূমি, ভাষাশৈলী ও কাহিনির ধারাবাহিকতা বজায় রেখে সম্পূর্ণ বাংলায় পরবর্তী অধ্যায়টি লেখো।"
-        )
+        if is_banglish_out:
+            follow_up = (
+                f"Golpotir poroborti notun chapter lekho. Shurute '## Chapter {chapter_number}' diye "
+                "ager character, setting ebong kahinir dharabahikota bojay rekhe Banglish-e lekho."
+            )
+        else:
+            follow_up = (
+                f"গল্পটির পরবর্তী নতুন অধ্যায় লেখো। শুরুতেই '## অধ্যায় {bn_chap}' শিরোনাম দিয়ে "
+                "আগের চরিত্র, পটভূমি, ভাষাশৈলী ও কাহিনির ধারাবাহিকতা বজায় রেখে সম্পূর্ণ বাংলায় পরবর্তী অধ্যায়টি লেখো।"
+            )
     else:
-        follow_up = (
-            "গল্পটি যেখান থেকে শেষ হয়েছে ঠিক সেখান থেকেই ধারাবাহিকভাবে এগিয়ে নিয়ে যাও। "
-            "একই চরিত্র, ভাষাশৈলী ও আবহ বজায় রাখো এবং সম্পূর্ণ বাংলায় লেখো।"
-        )
+        if is_banglish_out:
+            follow_up = (
+                "Golpoti jekhan theke shesh hoyeche thik shekhan thekei dharabahikbhabe agiye niye jao. "
+                "Ekoi character, tone o Banglish bhasha bojay rakho."
+            )
+        else:
+            follow_up = (
+                "গল্পটি যেখান থেকে শেষ হয়েছে ঠিক সেখান থেকেই ধারাবাহিকভাবে এগিয়ে নিয়ে যাও। "
+                "একই চরিত্র, ভাষাশৈলী ও আবহ বজায় রাখো এবং সম্পূর্ণ বাংলায় লেখো।"
+            )
     if direction and direction.strip():
-        follow_up += f" পরবর্তী ঘটনার দিকনির্দেশনা: {normalize_bangla_unicode(direction).strip()}"
+        follow_up += (
+            f" পরবর্তী ঘটনার দিকনির্দেশনা (বাংলা/বাংলিশ বুঝে অনুসরণ করো): "
+            f"{normalize_bangla_unicode(direction).strip()}"
+        )
     return [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": build_user_prompt(req)},
