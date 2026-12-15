@@ -37,6 +37,11 @@ from story_ai.generator import (
     save_story_markdown,
 )
 from story_ai.tts import BANGLA_VOICES, synthesize_bangla_mp3
+from story_ai.trainer_manager import (
+    TrainJobConfig,
+    TrainerManager,
+    list_trained_adapters_meta,
+)
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -100,6 +105,20 @@ class AddDatasetStoryPayload(BaseModel):
     auto_prepare: bool = False
 
 
+class StartTrainPayload(BaseModel):
+    adapter_name: str = "my-bangla-lora"
+    base_model: str = "Qwen/Qwen2.5-0.5B-Instruct"
+    prompt_format: str = Field(default="chat", pattern="^(chat|completion)$")
+    epochs: float = Field(default=3.0, ge=0.5, le=20.0)
+    max_seq_length: int = Field(default=768, ge=256, le=2048)
+    learning_rate: float = Field(default=2e-4, gt=1e-6, le=1e-2)
+    lora_r: int = Field(default=16, ge=4, le=64)
+    grad_accum: int = Field(default=8, ge=1, le=64)
+    smoke_test: bool = False
+    auto_prepare: bool = True
+    seed: int = 42
+
+
 def _has_real_files(directory: Path) -> bool:
     return directory.exists() and any(
         p.is_file() and not p.name.startswith(".") for p in directory.rglob("*")
@@ -108,7 +127,8 @@ def _has_real_files(directory: Path) -> bool:
 
 def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
     story_engine = engine or BanglaStoryEngine()
-    app = FastAPI(title="কথামহল — StoryForge AI (Bangla Edition)", version="0.2.0")
+    trainer_mgr = TrainerManager()
+    app = FastAPI(title="কথামহল — StoryForge AI (Bangla Edition)", version="0.3.0")
 
     active_stop_lock = Lock()
     active_stop_event: dict[str, Event | None] = {"event": None}
@@ -157,6 +177,8 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
                 {"key": k, "label": v["label"], "short": v["short"]}
                 for k, v in BANGLA_VOICES.items()
             ],
+            "train_status": trainer_mgr.get_status(),
+            "trained_adapters": list_trained_adapters_meta(),
         }
 
     @app.get("/api/models/discover")
@@ -414,5 +436,86 @@ def create_app(engine: BanglaStoryEngine | None = None) -> FastAPI:
             media_type="audio/mpeg",
             headers={"Content-Disposition": 'inline; filename="bangla-story.mp3"'},
         )
+
+    @app.get("/api/dataset/download/{split}")
+    async def download_dataset_split(split: str) -> FileResponse:
+        if split not in ("train", "val"):
+            raise HTTPException(status_code=400, detail="Only 'train' or 'val' split can be downloaded.")
+        file_path = PROCESSED_DATA_DIR / f"{split}.jsonl"
+        if not file_path.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"{split}.jsonl এখনো তৈরি হয়নি। আগে 'ডেটাসেট প্রস্তুত করুন' চাপুন।",
+            )
+        return FileResponse(
+            str(file_path),
+            media_type="application/jsonl",
+            filename=f"{split}.jsonl",
+        )
+
+    @app.get("/api/train/status")
+    async def get_train_status() -> dict[str, Any]:
+        return {
+            "train_status": trainer_mgr.get_status(),
+            "trained_adapters": list_trained_adapters_meta(),
+            "adapters": discover_lora_adapters(),
+        }
+
+    @app.post("/api/train/start")
+    async def start_training(payload: StartTrainPayload) -> dict[str, Any]:
+        if trainer_mgr.is_running():
+            raise HTTPException(
+                status_code=409,
+                detail="ইতিমধ্যেই একটি ট্রেইনিং চলছে। আগে সেটি শেষ হতে দিন অথবা থামান।",
+            )
+
+        # Free inference GPU memory so GTX 1650 has full 4 GB VRAM for LoRA training
+        if story_engine.backend is not None:
+            await asyncio.to_thread(story_engine.unload)
+
+        if payload.auto_prepare:
+            source = RAW_DATA_DIR if _has_real_files(RAW_DATA_DIR) else (SAMPLE_DATA_DIR / "stories_sample.jsonl")
+            try:
+                await asyncio.to_thread(
+                    prepare_training_files,
+                    input_path=source,
+                    output_dir=PROCESSED_DATA_DIR,
+                    min_words=40,
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"ডেটাসেট প্রস্তুতি ব্যর্থ: {exc}") from exc
+
+        try:
+            job_cfg = TrainJobConfig(
+                adapter_name=payload.adapter_name,
+                base_model=payload.base_model,
+                prompt_format=payload.prompt_format,
+                epochs=payload.epochs,
+                max_seq_length=payload.max_seq_length,
+                learning_rate=payload.learning_rate,
+                lora_r=payload.lora_r,
+                grad_accum=payload.grad_accum,
+                smoke_test=payload.smoke_test,
+                seed=payload.seed,
+            )
+            status = trainer_mgr.start(job_cfg)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        return {
+            "ok": True,
+            "train_status": status,
+            "model": story_engine.get_status(),
+            "dataset_stats": load_dataset_stats(),
+        }
+
+    @app.post("/api/train/stop")
+    async def stop_training() -> dict[str, Any]:
+        status = await asyncio.to_thread(trainer_mgr.stop)
+        return {
+            "ok": True,
+            "train_status": status,
+            "trained_adapters": list_trained_adapters_meta(),
+        }
 
     return app

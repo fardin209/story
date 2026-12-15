@@ -142,6 +142,7 @@ def main() -> int:
             AutoModelForCausalLM,
             AutoTokenizer,
             Trainer,
+            TrainerCallback,
             TrainingArguments,
         )
         from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
@@ -379,12 +380,28 @@ def main() -> int:
 
     training_args = TrainingArguments(**training_kwargs)
 
+    class _StructuredProgressCallback(TrainerCallback):
+        """Emits machine-readable progress lines for the KothaMahal Training Studio UI."""
+
+        def on_log(self, args, state, control, logs=None, **kwargs):
+            if not logs:
+                return
+            if "loss" in logs:
+                print(
+                    f"[TRAIN_PROGRESS] step={state.global_step} total={state.max_steps} "
+                    f"epoch={state.epoch or 0.0:.2f} loss={float(logs['loss']):.4f}",
+                    flush=True,
+                )
+            if "eval_loss" in logs:
+                print(f"[TRAIN_EVAL] eval_loss={float(logs['eval_loss']):.4f}", flush=True)
+
     trainer = Trainer(
         model=model,
         args=training_args,
         train_dataset=train_dataset,
         eval_dataset=val_dataset if has_val else None,
         data_collator=collate_fn,
+        callbacks=[_StructuredProgressCallback()],
     )
 
     train_result = trainer.train()
