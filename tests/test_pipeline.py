@@ -38,6 +38,7 @@ from story_ai.formatting import (
     clean_generated_text,
     count_words,
     format_chat_record,
+    looks_like_banglish,
     merge_system_into_user,
     normalize_bangla_unicode,
     normalize_category,
@@ -82,7 +83,38 @@ class TestBanglaFormatting(unittest.TestCase):
 
     def test_normalize_category_preserves_bangla_and_titles_ascii(self) -> None:
         self.assertEqual(normalize_category("  রোমান্টিক   গল্প  "), "রোমান্টিক গল্প")
+        self.assertEqual(normalize_category("romantic"), "রোমান্টিক গল্প")
+        self.assertEqual(normalize_category("bhoutik"), "ভৌতিক ও অতিপ্রাকৃত")
         self.assertEqual(normalize_category("noir_thriller"), "Noir Thriller")
+
+    def test_banglish_detection_prompt_and_dataset_support(self) -> None:
+        sample_banglish = (
+            "Brishtir sondhay ami ar Tisha Dhanmondi lake er pashe ekti purono cafe te boshe chilam. "
+            "Onek bochor por amader dekha holo kintu chokh er kotha ekhono ager motoi chilo. "
+            "Tokhon she aste kore bollo, tumi ki ekhono purono gaan shono? Ami heshe bollam, "
+            "tumi chole jawar por theke kono kichu ar ager moto nei, kintu tomar kotha mone pore."
+        )
+        self.assertTrue(looks_like_banglish(sample_banglish))
+        self.assertFalse(looks_like_banglish("Purely English technical report about server latency and caches."))
+
+        req = StoryRequest(
+            category="romantic",
+            premise="bristi veja sondhay dhakar cafe te dekha",
+            output_script="banglish",
+        )
+        prompt = build_user_prompt(req)
+        self.assertIn("রোমান্টিক গল্প", prompt)
+        self.assertIn("Banglish", prompt)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = add_raw_bangla_story(
+                category="romantic",
+                title="Brishtir Sondha",
+                story=sample_banglish,
+                raw_dir=Path(tmp),
+            )
+            self.assertEqual(res["category"], "রোমান্টিক গল্প")
+            self.assertTrue(Path(res["path"]).exists())
 
     def test_normalize_tags_handles_commas_and_dedup(self) -> None:
         tags = normalize_tags("বৃষ্টি, ঢাকা, বৃষ্টি; পুরোনো প্রেম")
@@ -371,6 +403,19 @@ class TestProjectIntegrity(unittest.TestCase):
             SUBSTEP_RE.search("[TRAIN_SUBSTEP] substep=8 total_substeps=40 step=1 total_steps=5 epoch=0.60")
         )
         self.assertIsNotNone(PROGRESS_RE.search("[TRAIN_PROGRESS] step=1 total=5 epoch=0.60 loss=1.1234"))
+
+        # Multi-train queue add / delete / clear API
+        q_add = client.post(
+            "/api/train/queue/add",
+            json={"adapter_name": "turbo-test-1", "speed_mode": "turbo", "epochs": 2},
+        )
+        self.assertEqual(q_add.status_code, 200)
+        q_items = q_add.json()["train_status"]["queue"]
+        self.assertEqual(len(q_items), 1)
+        self.assertEqual(q_items[0]["adapter_name"], "turbo-test-1")
+        q_del = client.delete(f"/api/train/queue/{q_items[0]['id']}")
+        self.assertEqual(q_del.status_code, 200)
+        self.assertEqual(len(q_del.json()["train_status"]["queue"]), 0)
 
         bad_split = client.get("/api/dataset/download/secret")
         self.assertEqual(bad_split.status_code, 400)
