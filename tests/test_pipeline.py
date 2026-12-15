@@ -20,11 +20,13 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from story_ai.dataset_utils import (
+    add_bulk_bangla_stories,
     add_raw_bangla_story,
     bangla_script_ratio,
     load_raw_records,
     looks_like_bijoy_ansi,
     prepare_training_files,
+    split_bangla_story_chunks,
     stratified_split,
     validate_and_clean_records,
 )
@@ -43,6 +45,7 @@ from story_ai.formatting import (
     to_bangla_digits,
 )
 from story_ai.generator import read_saved_story, save_story_markdown
+from story_ai.media_ingest import is_valid_youtube_url, parse_vtt_to_text
 from story_ai.trainer_manager import sanitize_adapter_name
 from story_ai.tts import strip_markdown_for_speech
 
@@ -247,6 +250,36 @@ class TestBanglaDatasetPipeline(unittest.TestCase):
                     raw_dir=Path(tmp),
                 )
 
+    def test_bulk_text_split_and_youtube_helpers(self) -> None:
+        self.assertTrue(is_valid_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"))
+        self.assertTrue(is_valid_youtube_url("https://youtu.be/dQw4w9WgXcQ"))
+        self.assertFalse(is_valid_youtube_url("https://example.com/video"))
+        self.assertFalse(is_valid_youtube_url("file:///etc/passwd"))
+
+        sample_vtt = (
+            "WEBVTT\nKind: captions\nLanguage: bn\n\n"
+            "00:00:01.000 --> 00:00:03.000\n<c>বৃষ্টিভেজা</c> সন্ধ্যায়\n\n"
+            "00:00:03.000 --> 00:00:05.000\nবৃষ্টিভেজা সন্ধ্যায় হঠাৎ দেখা হলো।\n"
+        )
+        parsed = parse_vtt_to_text(sample_vtt)
+        self.assertEqual(parsed, "বৃষ্টিভেজা সন্ধ্যায় হঠাৎ দেখা হলো।")
+
+        long_story = "\n\n".join([SAMPLE_BANGLA_BODY] * 6)
+        chunks = split_bangla_story_chunks(long_story, target_words=180, min_chunk_words=40)
+        self.assertGreaterEqual(len(chunks), 2)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bulk = f"{SAMPLE_BANGLA_BODY}\n===\n{SAMPLE_BANGLA_BODY} অতিরিক্ত সমাপ্তি।"
+            res = add_bulk_bangla_stories(
+                category="রোমান্টিক গল্প",
+                raw_text=bulk,
+                title="বাল্ক গল্প",
+                split_long=False,
+                raw_dir=Path(tmp),
+            )
+            self.assertEqual(res["saved_count"], 2)
+            self.assertEqual(res["skipped_count"], 0)
+
 
 class TestProjectIntegrity(unittest.TestCase):
     def test_all_python_files_compile(self) -> None:
@@ -326,6 +359,14 @@ class TestProjectIntegrity(unittest.TestCase):
         self.assertEqual(bad_split.status_code, 400)
         dl = client.get("/api/dataset/download/train")
         self.assertEqual(dl.status_code, 200)
+
+        # Ingest status & YouTube URL validation
+        ing = client.get("/api/ingest/status")
+        self.assertEqual(ing.status_code, 200)
+        self.assertEqual(ing.json()["ingest_status"]["status"], "idle")
+
+        bad_yt = client.post("/api/ingest/youtube", json={"url": "https://not-youtube.example/123"})
+        self.assertEqual(bad_yt.status_code, 400)
 
     def test_sse_delta_streaming_line_by_line(self) -> None:
         try:
